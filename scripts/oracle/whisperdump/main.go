@@ -113,9 +113,11 @@ func collect(w *whisper.Whisper, name string, now int64) ([]point, []archive, er
 func main() {
 	root := flag.String("root", "", "Whisper data directory")
 	now := flag.Int64("now", time.Now().Unix(), "reference Unix timestamp")
+	summary := flag.Bool("summary", false, "print series and point counts instead of full points")
+	prefix := flag.String("prefix", "", "only include metric names with this prefix")
 	flag.Parse()
 	if *root == "" {
-		fmt.Fprintln(os.Stderr, "usage: whisperdump -root DIR [-now UNIX]")
+		fmt.Fprintln(os.Stderr, "usage: whisperdump -root DIR [-now UNIX] [-summary] [-prefix PREFIX]")
 		os.Exit(2)
 	}
 	var all []series
@@ -123,16 +125,20 @@ func main() {
 		if err != nil || info == nil || info.IsDir() || !strings.HasSuffix(path, ".wsp") {
 			return nil
 		}
+		name := metricName(*root, path)
+		if *prefix != "" && !strings.HasPrefix(name, *prefix) {
+			return nil
+		}
 		w, openErr := whisper.Open(path)
 		if openErr != nil {
 			return fmt.Errorf("open %s: %w", path, openErr)
 		}
 		defer w.Close()
-		points, archives, fetchErr := collect(w, metricName(*root, path), *now)
+		points, archives, fetchErr := collect(w, name, *now)
 		if fetchErr != nil {
 			return fmt.Errorf("fetch %s: %w", path, fetchErr)
 		}
-		all = append(all, series{Name: metricName(*root, path), Points: points, Archives: archives})
+		all = append(all, series{Name: name, Points: points, Archives: archives})
 		return nil
 	})
 	if err != nil {
@@ -140,6 +146,26 @@ func main() {
 		os.Exit(1)
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].Name < all[j].Name })
+	if *summary {
+		total := 0
+		nonEmpty := 0
+		for _, s := range all {
+			total += len(s.Points)
+			if len(s.Points) > 0 {
+				nonEmpty++
+			}
+		}
+		encoder := json.NewEncoder(os.Stdout)
+		if err := encoder.Encode(map[string]int{
+			"series":    len(all),
+			"non_empty": nonEmpty,
+			"points":    total,
+		}); err != nil {
+			fmt.Fprintln(os.Stderr, "whisperdump:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	encoder := json.NewEncoder(os.Stdout)
 	if err := encoder.Encode(all); err != nil {
 		fmt.Fprintln(os.Stderr, "whisperdump:", err)

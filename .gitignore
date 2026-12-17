@@ -1,3 +1,5 @@
 /target
 /upstream
 .DS_Store
+__pycache__/
+bench/results/gate.json

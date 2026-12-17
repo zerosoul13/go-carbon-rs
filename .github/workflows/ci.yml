@@ -170,3 +170,43 @@ jobs:
             reports/parity-report.json
             reports/parity-run.log
           if-no-files-found: warn
+
+  bench-gate:
+    name: Go vs Rust performance gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:26.3.78.119
+        ports:
+          - 8123:8123
+        options: >-
+          --health-cmd "clickhouse-client --query 'SELECT 1'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.x"
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: true
+      - name: Build pinned go-carbon v0.19.1 oracle
+        run: scripts/build-oracle.sh
+      - name: Build subject (release)
+        run: cargo build --release --locked --bin go-carbon-rs
+      - name: Run performance gate
+        run: |
+          set -euo pipefail
+          python3 bench/bench.py \
+            --clickhouse-url http://127.0.0.1:8123 \
+            --report bench/results/gate.json
+      - name: Upload gate report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-gate-report
+          path: bench/results/gate.json
+          if-no-files-found: warn
