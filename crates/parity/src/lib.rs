@@ -549,10 +549,12 @@ impl PairEnv {
             &oracle_dir.join("tags"),
             ports.subject_tcp_udp,
             ports.subject_pickle,
-            &config.clickhouse_url,
-            &db,
-            config.clickhouse_user.as_deref(),
-            config.clickhouse_password.as_deref(),
+            SubjectClickHouse {
+                url: &config.clickhouse_url,
+                database: &db,
+                user: config.clickhouse_user.as_deref(),
+                password: config.clickhouse_password.as_deref(),
+            },
         );
         fs::write(&oracle_conf, oracle_conf_text)
             .map_err(|error| format!("cannot write oracle config: {error}"))?;
@@ -936,22 +938,26 @@ encoding = "console"
     )
 }
 
+struct SubjectClickHouse<'a> {
+    url: &'a str,
+    database: &'a str,
+    user: Option<&'a str>,
+    password: Option<&'a str>,
+}
+
 fn subject_config(
     whisper_dir: &Path,
     schema_path: &Path,
     tags_dir: &Path,
     port: u16,
     pickle_port: u16,
-    clickhouse_url: &str,
-    database: &str,
-    clickhouse_user: Option<&str>,
-    clickhouse_password: Option<&str>,
+    clickhouse: SubjectClickHouse<'_>,
 ) -> String {
     let mut auth = String::new();
-    if let Some(user) = clickhouse_user {
+    if let Some(user) = clickhouse.user {
         auth.push_str(&format!("user = \"{}\"\n", toml_escape(user)));
     }
-    if let Some(password) = clickhouse_password {
+    if let Some(password) = clickhouse.password {
         auth.push_str(&format!("password = \"{}\"\n", toml_escape(password)));
     }
     format!(
@@ -1039,7 +1045,8 @@ auto-migrate = true
         whisper_dir = path_string(whisper_dir),
         schema_path = path_string(schema_path),
         tags_dir = path_string(tags_dir),
-        clickhouse_url = toml_escape(clickhouse_url),
+        clickhouse_url = toml_escape(clickhouse.url),
+        database = clickhouse.database,
         auth = auth,
     )
 }
