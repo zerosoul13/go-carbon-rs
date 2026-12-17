@@ -64,15 +64,15 @@ The suite lives in the stack repository. With the stack Compose services up (or 
 python3 -m conformance run --target targets/graphite-rs-stack.json --no-lifecycle --report reports/graphite-rs-stack.json
 ```
 
-The concrete stack target claims `ingest.plaintext`, `ingest.pickle`, `render`, `storage`, and `config.check`. The `tags-normalization` signal is skipped on the `rust-compose` profile because Graphite-web tag APIs are outside this profile.
+The concrete stack target uses profile `graphite-web` and claims `ingest.plaintext`, `ingest.pickle`, `render`, `tags`, `storage`, and `config.check`, so all 16 starter signals are applicable.
 
-Local evidence captured on 2026-12-17 against this repo plus the stack's interim Graphite API render slice (native processes; no container runtime in the sandbox):
+Local evidence captured on 2026-12-17 against this commit (`359b554`, code unchanged by later docs commits) plus `graphite-api-rs` `6d6d829b330051f73b4758966e71ad6b199f9474` and ClickHouse `27.1.1.490` (native processes on loopback; no container runtime in the sandbox):
 
 ```text
-Summary: 15 passed, 0 failed, 0 errored, 1 skipped (16 total)
+Summary: 16 passed, 0 failed, 0 errored, 0 skipped (16 total)
 ```
 
-The report is committed at `reports/local/go-carbon-rs.json` in `graphite-rs-stack`. The pinned reference run against go-carbon v0.19.1 + Graphite-web + Whisper is committed at `reports/local/reference-graphite-web.json` (15 passed, 0 failed, 1 skipped — `clickhouse-stored-values` is not applicable to Whisper).
+The report is committed at `reports/local/go-carbon-rs.json` in `graphite-rs-stack` (stack commit `70a3961`). The pinned reference run against go-carbon v0.19.1 + Graphite-web + Whisper is committed at `reports/local/reference-graphite-web.json` (15 passed, 0 failed, 1 skipped — `clickhouse-stored-values` is not applicable to Whisper).
 
 ## Configuration compatibility
 
@@ -122,8 +122,8 @@ CREATE TABLE IF NOT EXISTS graphite.metrics (
 | `DROP-TIME-01` out-of-order / duplicates | Pass — in-contract slice | `timestamp-duplicates` + parity `tcp_alignment_and_duplicates` |
 | `DROP-TIME-02` retention | Pass — in-contract slice | `out-of-retention` + parity retention drops; effective policy enforced at ingest |
 | `DROP-TIME-03` future clipping | Pass — in-contract slice (render clip) | `future-clipped`; ingest stores within-retention future points like the oracle, and the stack render query clips `timestamp <= now()` |
-| `DROP-TAG-01`, `DROP-TAG-02` tags / `seriesByTag` | Partial | Ingest normalization (`tags_normalization` parity) is implemented; `seriesByTag` is a Graphite query API feature (skipped on `rust-compose`; provided by BRO-4) |
-| `DROP-API-*`, `DROP-VAL-01`, `DROP-FN-01..07` | Out of scope (query API) | Served by the Graphite API slice (BRO-4); verified end-to-end through the stack target |
+| `DROP-TAG-01`, `DROP-TAG-02` tags / `seriesByTag` | Pass in combined stack (ingest split) | Ingest normalization (`tags_normalization` parity) is in this repo; `seriesByTag` is the Graphite query API in `graphite-api-rs`; combined `tags-normalization` conformance passes |
+| `DROP-API-*`, `DROP-VAL-01`, `DROP-FN-01..07` | Out of scope for this binary (query API) | Served by `graphite-api-rs` (BRO-4); verified end-to-end through the stack target (all applicable signals pass) |
 | `DROP-STO-01` raw rows / duplicate collapse | Pass — in-contract slice | `clickhouse-stored-values` |
 | `DROP-STO-02` effective retention | Pass — in-contract slice | Ingest retention check (`schemas.rs` / `pipeline.rs`); `out-of-retention` |
 | `DROP-CFG-01` reference config accepted | Pass | `config-valid`; `[carbonserver]` accepted but not served (documented deviation) |
@@ -147,6 +147,6 @@ cd proofs/lean && lake build
 - Physical Whisper rollups / multi-archive aggregation are not implemented; ClickHouse stores raw aligned rows and query-time functions operate on them.
 - `[carbonserver]` is accepted from the starter config but not served; Graphite HTTP APIs belong to `graphite-api` (BRO-4).
 - `[whisper] aggregation-file` is parsed and validated, not applied.
-- Stack wiring (`compose.yaml`, `docker/go-carbon-rs.Dockerfile`, `deploy/go-carbon/`) is validated by static checks and CI in `graphite-rs-stack`; the sandbox used for this slice had no Docker/Podman runtime, so local evidence used native processes. Container build/run remains a CI obligation.
+- Stack wiring (`compose.yaml`, `docker/go-carbon-rs.Dockerfile`, `deploy/go-carbon/`) is wired in `graphite-rs-stack` and validated by static checks plus the `rust-compose` CI job; the sandbox used for this slice had no Docker/Podman runtime, so local evidence used native processes. Container build/run remains a CI obligation.
 - Prometheus metric names are the shared Brownfield contract (`brownfield_ingest_*`), not upstream go-carbon metric-name parity.
 - Implementation refinement is not Lean-proved; see above.
