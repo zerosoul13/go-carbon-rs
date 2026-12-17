@@ -213,8 +213,18 @@ def http_get(url: str, timeout: float = 3.0) -> str:
 
 
 def ch_query(url: str, sql: str, timeout: float = 120.0) -> str:
+    headers: dict[str, str] = {}
+    user = os.environ.get("CLICKHOUSE_USER")
+    password = os.environ.get("CLICKHOUSE_PASSWORD")
+    if user:
+        headers["X-ClickHouse-User"] = user
+    if password:
+        headers["X-ClickHouse-Key"] = password
     request = urllib.request.Request(
-        url.rstrip("/") + "/", data=sql.encode("utf-8"), method="POST"
+        url.rstrip("/") + "/",
+        data=sql.encode("utf-8"),
+        headers=headers,
+        method="POST",
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return response.read().decode("utf-8", "replace").strip()
@@ -429,7 +439,18 @@ def subject_config(
     batch_size: int = 1000,
     flush_interval: str = "100ms",
     cache_max_size: int = 6_000_000,
+    clickhouse_user: str | None = None,
+    clickhouse_password: str | None = None,
 ) -> str:
+    if clickhouse_user is None:
+        clickhouse_user = os.environ.get("CLICKHOUSE_USER")
+    if clickhouse_password is None:
+        clickhouse_password = os.environ.get("CLICKHOUSE_PASSWORD")
+    auth_lines = ""
+    if clickhouse_user:
+        auth_lines += f'user = "{toml_escape(clickhouse_user)}"\n'
+    if clickhouse_password:
+        auth_lines += f'password = "{toml_escape(clickhouse_password)}"\n'
     return f"""[common]
 user = ""
 max-cpu = 2
@@ -501,7 +522,7 @@ encoding = "console"
 
 [clickhouse]
 url = "{toml_escape(clickhouse_url)}"
-database = "{database}"
+{auth_lines}database = "{database}"
 table = "metrics"
 batch-size = {batch_size}
 flush-interval = "{flush_interval}"

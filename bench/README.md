@@ -17,8 +17,9 @@ scripts/build-oracle.sh
 # 2. Build the subject.
 cargo build --release --locked --bin go-carbon-rs
 
-# 3. Point at ClickHouse (HTTP).
+# 3. Point at ClickHouse (HTTP). For authenticated servers (as in CI), also set:
 export CLICKHOUSE_URL=http://127.0.0.1:8123
+# export CLICKHOUSE_USER=brownfield CLICKHOUSE_PASSWORD=brownfield-demo
 
 # Short CI gate (Go-vs-Rust fixed 200k burst; ~15-30 s).
 python3 bench/bench.py

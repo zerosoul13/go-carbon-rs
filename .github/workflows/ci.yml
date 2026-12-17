@@ -208,8 +208,13 @@ jobs:
         image: clickhouse/clickhouse-server:26.3.78.119
         ports:
           - 8123:8123
+        env:
+          CLICKHOUSE_DB: graphite
+          CLICKHOUSE_USER: brownfield
+          CLICKHOUSE_PASSWORD: brownfield-demo
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
         options: >-
-          --health-cmd "clickhouse-client --query 'SELECT 1'"
+          --health-cmd "clickhouse-client --user brownfield --password brownfield-demo --query 'SELECT 1'"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
@@ -226,6 +231,9 @@ jobs:
       - name: Build subject (release)
         run: cargo build --release --locked --bin go-carbon-rs
       - name: Run performance gate
+        env:
+          CLICKHOUSE_USER: brownfield
+          CLICKHOUSE_PASSWORD: brownfield-demo
         run: |
           set -euo pipefail
           python3 bench/bench.py \
