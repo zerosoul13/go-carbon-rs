@@ -72,12 +72,6 @@ impl DropReason {
     }
 }
 
-#[derive(Default)]
-struct ProtocolCounts {
-    accepted: AtomicU64,
-    rejected: AtomicU64,
-}
-
 struct Histogram {
     buckets: [AtomicU64; HISTOGRAM_BUCKETS.len()],
     sum_nanos: AtomicU64,
@@ -188,9 +182,7 @@ impl Metrics {
             | DropReason::NoSchema
             | DropReason::TimestampRange => &self.rejected_invalid,
             DropReason::Retention => &self.rejected_retention,
-            DropReason::CacheOverflow | DropReason::ShutdownUnflushed => {
-                &self.rejected_queue_full
-            }
+            DropReason::CacheOverflow | DropReason::ShutdownUnflushed => &self.rejected_queue_full,
         };
         counter.fetch_add(count, Ordering::Relaxed);
     }
@@ -285,7 +277,9 @@ impl Metrics {
             );
         }
 
-        out.push_str("# HELP brownfield_ingest_clickhouse_rows_written_total Rows written to ClickHouse.\n");
+        out.push_str(
+            "# HELP brownfield_ingest_clickhouse_rows_written_total Rows written to ClickHouse.\n",
+        );
         out.push_str("# TYPE brownfield_ingest_clickhouse_rows_written_total counter\n");
         write_sample(
             &mut out,
@@ -315,7 +309,9 @@ impl Metrics {
             self.batches_written.load(Ordering::Relaxed) as f64,
         );
 
-        out.push_str("# HELP brownfield_ingest_queue_depth Points waiting to be written to ClickHouse.\n");
+        out.push_str(
+            "# HELP brownfield_ingest_queue_depth Points waiting to be written to ClickHouse.\n",
+        );
         out.push_str("# TYPE brownfield_ingest_queue_depth gauge\n");
         write_sample(
             &mut out,
@@ -676,18 +672,24 @@ mod tests {
         let mut labels = BTreeMap::new();
         labels.insert("env".to_string(), "test".to_string());
         let rendered = metrics.render(&labels);
-        assert!(rendered.contains(
-            "brownfield_ingest_points_received_total{protocol=\"tcp\",env=\"test\"} 4"
-        ));
-        assert!(rendered.contains(
-            "brownfield_ingest_points_received_total{protocol=\"udp\",env=\"test\"} 2"
-        ));
+        assert!(
+            rendered.contains(
+                "brownfield_ingest_points_received_total{protocol=\"tcp\",env=\"test\"} 4"
+            )
+        );
+        assert!(
+            rendered.contains(
+                "brownfield_ingest_points_received_total{protocol=\"udp\",env=\"test\"} 2"
+            )
+        );
         assert!(!rendered.contains("go_carbon_"));
         assert!(!rendered.contains("protocol=\"pickle\""));
         assert!(rendered.contains("brownfield_ingest_points_accepted_total{env=\"test\"} 3"));
-        assert!(rendered.contains(
-            "brownfield_ingest_points_rejected_total{reason=\"parse\",env=\"test\"} 1"
-        ));
+        assert!(
+            rendered.contains(
+                "brownfield_ingest_points_rejected_total{reason=\"parse\",env=\"test\"} 1"
+            )
+        );
         assert!(rendered.contains(
             "brownfield_ingest_points_rejected_total{reason=\"retention\",env=\"test\"} 2"
         ));
@@ -698,18 +700,20 @@ mod tests {
             "brownfield_ingest_points_rejected_total{reason=\"queue_full\",env=\"test\"} 0"
         ));
         assert!(rendered.contains("brownfield_ingest_queue_depth{env=\"test\"} 1"));
-        assert!(rendered.contains(
-            "brownfield_ingest_clickhouse_rows_written_total{env=\"test\"} 4"
-        ));
-        assert!(rendered.contains(
-            "brownfield_ingest_clickhouse_batches_written_total{env=\"test\"} 1"
-        ));
-        assert!(rendered.contains(
-            "brownfield_ingest_clickhouse_write_errors_total{env=\"test\"} 0"
-        ));
-        assert!(rendered.contains(
-            "brownfield_ingest_clickhouse_write_duration_seconds_count{env=\"test\"} 1"
-        ));
+        assert!(
+            rendered.contains("brownfield_ingest_clickhouse_rows_written_total{env=\"test\"} 4")
+        );
+        assert!(
+            rendered.contains("brownfield_ingest_clickhouse_batches_written_total{env=\"test\"} 1")
+        );
+        assert!(
+            rendered.contains("brownfield_ingest_clickhouse_write_errors_total{env=\"test\"} 0")
+        );
+        assert!(
+            rendered.contains(
+                "brownfield_ingest_clickhouse_write_duration_seconds_count{env=\"test\"} 1"
+            )
+        );
         assert!(rendered.contains(
             "brownfield_ingest_build_info{component=\"ingest\",version=\"0.1.0\",env=\"test\"} 1"
         ));

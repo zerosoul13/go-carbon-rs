@@ -443,8 +443,10 @@ impl Config {
 
     pub fn validate(&self) -> Result<(), ConfigError> {
         self.validate_common()?;
-        self.validate_whisper()?;
+        // Match go-carbon's error precedence: an invalid cache write strategy is
+        // reported before unrelated section checks such as whisper.enabled.
         self.validate_cache()?;
+        self.validate_whisper()?;
         self.validate_receivers()?;
         self.validate_out_of_scope()?;
         self.validate_clickhouse()?;
@@ -513,7 +515,7 @@ impl Config {
             return Err(ConfigError::new(
                 "cache.write-strategy",
                 format!(
-                    "unknown strategy {:?}; expected \"max\", \"sorted\", or \"noop\"",
+                    "unknown strategy {:?}; support only \"max\", \"sorted\" or \"noop\"",
                     self.cache.write_strategy
                 ),
             ));
@@ -554,10 +556,14 @@ impl Config {
     }
 
     fn validate_out_of_scope(&self) -> Result<(), ConfigError> {
+        // The reference go-carbon configuration enables `[carbonserver]`.
+        // The ingestion port accepts that section for config compatibility but
+        // does not serve it; Graphite query APIs are provided by graphite-api
+        // (BRO-4). The remaining out-of-scope sections stay explicit errors.
+        let _ = table_enabled(&self.carbonserver, "carbonserver")?;
         for (section, table) in [
             ("carbonlink", &self.carbonlink),
             ("grpc", &self.grpc),
-            ("carbonserver", &self.carbonserver),
             ("tracing", &self.tracing),
         ] {
             if table_enabled(table, section)? {
@@ -1095,9 +1101,114 @@ flush-interval = "500ms"
     }
 
     #[test]
+    fn accepts_reference_go_carbon_configuration() {
+        let config = Config::parse_str(
+            r#"
+[common]
+user = ""
+graph-prefix = "carbon.agents.golden"
+metric-endpoint = ""
+max-cpu = 1
+
+[whisper]
+data-dir = "/var/lib/graphite/whisper"
+schemas-file = "storage-schemas.conf"
+aggregation-file = "storage-aggregation.conf"
+workers = 1
+enabled = true
+hash-filenames = true
+
+[cache]
+max-size = 1000000
+write-strategy = "max"
+
+[tcp]
+listen = "0.0.0.0:2003"
+enabled = true
+
+[udp]
+listen = "127.0.0.1:0"
+enabled = false
+
+[pickle]
+listen = "0.0.0.0:2004"
+max-message-size = 67108864
+enabled = true
+
+[carbonlink]
+listen = "127.0.0.1:0"
+enabled = false
+
+[grpc]
+listen = "127.0.0.1:0"
+enabled = false
+
+[tags]
+enabled = true
+tagdb-url = "http://graphite-web:80"
+local-dir = "/var/lib/graphite/tagging"
+tagdb-update-interval = 1
+
+[carbonserver]
+listen = "0.0.0.0:48080"
+enabled = true
+scan-frequency = "1s"
+query-cache-enabled = false
+find-cache-enabled = false
+trigram-index = false
+trie-index = true
+realtime-index = 1
+no-service-when-index-is-not-ready = false
+
+[dump]
+enabled = false
+
+[pprof]
+enabled = false
+
+[[logging]]
+logger = ""
+file = "stdout"
+level = "error"
+encoding = "console"
+"#,
+        )
+        .unwrap();
+        assert_eq!(config.tcp.listen, "0.0.0.0:2003");
+        assert_eq!(config.pickle.listen, "0.0.0.0:2004");
+        assert_eq!(config.cache.write_strategy, "max");
+        assert!(config.tags.enabled);
+        assert!(config.whisper.enabled);
+        assert!(
+            config
+                .carbonserver
+                .get("enabled")
+                .and_then(toml::Value::as_bool)
+                == Some(true)
+        );
+        assert_eq!(config.receiver_specs().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn invalid_write_strategy_diagnostic_matches_contract() {
+        let error = Config::parse_str(
+            r#"
+[whisper]
+enabled = false
+
+[cache]
+write-strategy = "bogus"
+"#,
+        )
+        .unwrap_err();
+        let message = error.to_string().to_lowercase();
+        assert!(message.contains("write-strategy"), "{message}");
+        assert!(message.contains("support only"), "{message}");
+    }
+
+    #[test]
     fn named_errors_for_out_of_scope_settings() {
         let cases = [
-            ("[carbonserver]\nenabled = true\n", "carbonserver.enabled"),
             ("[grpc]\nenabled = true\n", "grpc.enabled"),
             ("[carbonlink]\nenabled = true\n", "carbonlink.enabled"),
             ("[tracing]\nenabled = true\n", "tracing.enabled"),

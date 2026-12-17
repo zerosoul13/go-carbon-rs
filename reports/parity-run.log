@@ -1,4 +1,4 @@
-oracle go-carbon v0.19.1 (9a857e8fb988b2ca75d15669d789f617ab014328) reference_now=1797539584
+oracle go-carbon v0.19.1 (9a857e8fb988b2ca75d15669d789f617ab014328) reference_now=1797542584
 [pass] tcp_plaintext_values (in_contract, expected=7, oracle=7, subject=7)
 [pass] tcp_alignment_and_duplicates (in_contract, expected=3, oracle=3, subject=3)
 [pass] tcp_future_timestamp (in_contract, expected=1, oracle=1, subject=1)
@@ -9,11 +9,11 @@ oracle go-carbon v0.19.1 (9a857e8fb988b2ca75d15669d789f617ab014328) reference_no
 [pass] tags_normalization (in_contract, expected=2, oracle=2, subject=2)
 [pass] invalid_inputs_and_retention_drops (in_contract, expected=0, oracle=0, subject=0)
 [documented_difference] pickle_negative_integer_value (deliberate_difference, expected=0, oracle=1, subject=1)
-  oracle_subject_mismatch: pickle_negative_integer_value: metric deliberate.negative_value differs: left=[(1797539460,0x41efffffffe00000)] right=[(1797539460,0xbff0000000000000)]
+  oracle_subject_mismatch: pickle_negative_integer_value: metric deliberate.negative_value differs: left=[(1797542460,0x41efffffffe00000)] right=[(1797542460,0xbff0000000000000)]
 [documented_difference] pickle_negative_timestamp (deliberate_difference, expected=0, oracle=0, subject=0)
   oracle_empty_series_only: pickle_negative_timestamp: oracle created an empty Whisper series for deliberate.negative_timestamp, while the Rust subject produced no series or rows
 [documented_difference] retention_boundary_upstream_quirk (deliberate_difference, expected=0, oracle=0, subject=1)
-  oracle_subject_mismatch: retention_boundary_upstream_quirk: metric deliberate.retention_boundary differs: left=[] right=[(1797539460,0x3ff0000000000000)]
+  oracle_subject_mismatch: retention_boundary_upstream_quirk: metric deliberate.retention_boundary differs: left=[] right=[(1797542460,0x3ff0000000000000)]
 [documented_difference] multi_archive_rollups (deliberate_difference, expected=1, oracle=2, subject=1)
-  whisper_archive_rollup: multi_archive_rollups: oracle propagated lower-archive aggregate(s) [(1797539400,0x4034000000000000)] for multi.rollup; Rust ClickHouse stores only raw aligned rows [(1797539280,0x4049000000000000),(1797539340,0x4044000000000000),(1797539400,0x403e000000000000),(1797539460,0x4034000000000000),(1797539520,0x4024000000000000)]
+  whisper_archive_rollup: multi_archive_rollups: oracle propagated lower-archive aggregate(s) [(1797542400,0x4034000000000000)] for multi.rollup; Rust ClickHouse stores only raw aligned rows [(1797542280,0x4049000000000000),(1797542340,0x4044000000000000),(1797542400,0x403e000000000000),(1797542460,0x4034000000000000),(1797542520,0x4024000000000000)]
 summary: in_contract=9/9 passed, failed=0, documented_differences=4, unexpected_differences=0

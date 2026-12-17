@@ -53,7 +53,9 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
         let (flag, inline) = match arg.split_once('=') {
-            Some((flag, value)) if flag.starts_with('-') => (flag.to_string(), Some(value.to_string())),
+            Some((flag, value)) if flag.starts_with('-') => {
+                (flag.to_string(), Some(value.to_string()))
+            }
             _ => (arg.clone(), None),
         };
         let mut value_for = |flag: &str| -> Result<String, String> {
@@ -66,7 +68,9 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         match flag.as_str() {
             "-h" | "-help" | "--help" => parsed.help = true,
             "--oracle-bin" => parsed.oracle_bin = Some(PathBuf::from(value_for("--oracle-bin")?)),
-            "--subject-bin" => parsed.subject_bin = Some(PathBuf::from(value_for("--subject-bin")?)),
+            "--subject-bin" => {
+                parsed.subject_bin = Some(PathBuf::from(value_for("--subject-bin")?))
+            }
             "--whisperdump-bin" => {
                 parsed.whisperdump_bin = Some(PathBuf::from(value_for("--whisperdump-bin")?))
             }
@@ -78,7 +82,11 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--report" => parsed.report_path = Some(PathBuf::from(value_for("--report")?)),
             "--work-dir" => parsed.work_dir = Some(PathBuf::from(value_for("--work-dir")?)),
             "--keep-artifacts" => parsed.keep_artifacts = true,
-            other => return Err(format!("unknown argument {other:?}; run with --help for usage")),
+            other => {
+                return Err(format!(
+                    "unknown argument {other:?}; run with --help for usage"
+                ));
+            }
         }
     }
     Ok(parsed)

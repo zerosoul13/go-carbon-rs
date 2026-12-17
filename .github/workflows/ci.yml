@@ -1,0 +1,172 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-carbon-rs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Format, clippy, tests, config contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out golden-signal contract signals
+        uses: actions/checkout@v4
+        with:
+          repository: zerosoul13/graphite-rs-stack
+          ref: main
+          path: stack
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: true
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Unit and CLI tests
+        run: cargo test --workspace --locked
+      - name: Build debug binary
+        run: cargo build --workspace --locked
+      - name: Config contract signals
+        run: |
+          set -euo pipefail
+          bin="$GITHUB_WORKSPACE/target/debug/go-carbon-rs"
+          (cd stack/signals/config-valid && "$bin" -config go-carbon.conf -check-config)
+          set +e
+          output="$(cd stack/signals/config-invalid && "$bin" -config go-carbon.conf -check-config 2>&1)"
+          status=$?
+          set -e
+          test "$status" -ne 0
+          echo "$output" | grep -qi 'write-strategy'
+          echo "$output" | grep -qi 'support only'
+          echo "config-valid accepted and config-invalid rejected with contract diagnostics"
+
+  metric-smoke:
+    name: Prometheus metric smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:26.3.78.119
+        ports:
+          - 8123:8123
+        options: >-
+          --health-cmd "clickhouse-client --query 'SELECT 1'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: true
+      - name: Build go-carbon-rs
+        run: cargo build --workspace --locked
+      - name: Start go-carbon-rs and run metric smoke check
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/go-carbon"
+          cat > "$RUNNER_TEMP/go-carbon/storage-schemas.conf" <<'EOF'
+          [default]
+          pattern = .*
+          retentions = 60s:24h
+          EOF
+          cat > "$RUNNER_TEMP/go-carbon/go-carbon.conf" <<EOF
+          [whisper]
+          schemas-file = "$RUNNER_TEMP/go-carbon/storage-schemas.conf"
+          [cache]
+          write-strategy = "max"
+          [tcp]
+          listen = "127.0.0.1:2003"
+          enabled = true
+          [udp]
+          enabled = false
+          [pickle]
+          enabled = false
+          [tags]
+          enabled = true
+          [carbonserver]
+          enabled = true
+          [prometheus]
+          enabled = true
+          endpoint = "/metrics"
+          listen = "127.0.0.1:9100"
+          [clickhouse]
+          url = "http://127.0.0.1:8123"
+          database = "graphite"
+          table = "metrics"
+          batch-size = 100
+          flush-interval = "200ms"
+          EOF
+          ./target/debug/go-carbon-rs -config "$RUNNER_TEMP/go-carbon/go-carbon.conf" > "$RUNNER_TEMP/go-carbon/server.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          ready=0
+          for _ in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:9100/readyz >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$ready" -ne 1 ]; then
+            cat "$RUNNER_TEMP/go-carbon/server.log"
+            exit 1
+          fi
+          python3 scripts/metric_smoke.py --url http://127.0.0.1:9100/metrics --send 127.0.0.1:2003 --wait-seconds 30
+
+  oracle-parity:
+    name: Go oracle black-box parity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:26.3.78.119
+        ports:
+          - 8123:8123
+        options: >-
+          --health-cmd "clickhouse-client --query 'SELECT 1'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.x"
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: true
+      - name: Build pinned go-carbon v0.19.1 oracle
+        run: scripts/build-oracle.sh
+      - name: Build subject and parity harness
+        run: cargo build --workspace --locked
+      - name: Run oracle parity
+        run: |
+          set -euo pipefail
+          target/debug/go-carbon-parity \
+            --oracle-bin target/oracle/go-carbon \
+            --subject-bin target/debug/go-carbon-rs \
+            --whisperdump-bin target/oracle/whisperdump \
+            --clickhouse-url http://127.0.0.1:8123 \
+            --report reports/parity-report.json \
+            --work-dir target/parity-work | tee reports/parity-run.log
+      - name: Upload parity report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: oracle-parity-report
+          path: |
+            reports/parity-report.json
+            reports/parity-run.log
+          if-no-files-found: warn

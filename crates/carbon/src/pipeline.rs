@@ -626,7 +626,9 @@ mod tests {
         assert_eq!(pipeline.cache_len(), 0);
         let rendered = metrics.render(&BTreeMap::new());
         assert!(rendered.contains("brownfield_ingest_queue_depth 0"));
-        assert!(rendered.contains("brownfield_ingest_points_rejected_total{reason=\"retention\"} 1"));
+        assert!(
+            rendered.contains("brownfield_ingest_points_rejected_total{reason=\"retention\"} 1")
+        );
         assert!(rendered.contains("brownfield_ingest_clickhouse_rows_written_total 2"));
         assert!(rendered.contains("brownfield_ingest_clickhouse_batches_written_total 1"));
     }

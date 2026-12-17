@@ -125,13 +125,25 @@ const SCENARIOS: &[ScenarioSpec] = &[
         name: "pickle_protocols_0_to_5",
         scope: "in_contract",
         description: "Python pickle protocols 0 through 5 over the framed pickle listener",
-        prefixes: &["pickle.p0", "pickle.p1", "pickle.p2", "pickle.p3", "pickle.p4", "pickle.p5"],
+        prefixes: &[
+            "pickle.p0",
+            "pickle.p1",
+            "pickle.p2",
+            "pickle.p3",
+            "pickle.p4",
+            "pickle.p5",
+        ],
     },
     ScenarioSpec {
         name: "pickle_multi_series_and_merges",
         scope: "in_contract",
         description: "Multi-point series, duplicate timestamps, repeated series names, and tuple top level",
-        prefixes: &["pickle.multi", "pickle.merge", "pickle.other", "pickle.tuple"],
+        prefixes: &[
+            "pickle.multi",
+            "pickle.merge",
+            "pickle.other",
+            "pickle.tuple",
+        ],
     },
     ScenarioSpec {
         name: "pickle_strings_and_skips",
@@ -178,12 +190,14 @@ const SCENARIOS: &[ScenarioSpec] = &[
     },
 ];
 
+type ScenarioOutcome = (Vec<ScenarioResult>, Vec<Difference>, Vec<Difference>);
+
 pub fn run(config: &RunConfig) -> Result<Report, String> {
     let reference_now = unix_now();
     let base = reference_now - reference_now % 60;
     let work_root = make_work_root(config)?;
-    let invalid = validate_binaries(config)?;
-    let outcome = (|| -> Result<(Vec<ScenarioResult>, Vec<Difference>, Vec<Difference>), String> {
+    validate_binaries(config)?;
+    let outcome = (|| -> Result<ScenarioOutcome, String> {
         let core = run_core(config, &work_root, reference_now, base)?;
         let multi = run_multi_archive(config, &work_root, reference_now, base)?;
         let mut scenarios = core;
@@ -200,7 +214,6 @@ pub fn run(config: &RunConfig) -> Result<Report, String> {
         unexpected.extend(multi.unexpected);
         Ok((scenarios, deliberate, unexpected))
     })();
-    let _ = invalid;
     match outcome {
         Ok((scenarios, deliberate_differences, unexpected_differences)) => {
             let in_contract: Vec<&ScenarioResult> = scenarios
@@ -230,14 +243,18 @@ pub fn run(config: &RunConfig) -> Result<Report, String> {
                 summary,
             };
             if let Some(path) = &config.report_path {
-                if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+                if let Some(parent) = path
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                {
                     fs::create_dir_all(parent)
                         .map_err(|error| format!("cannot create report directory: {error}"))?;
                 }
                 let json = serde_json::to_vec_pretty(&report)
                     .map_err(|error| format!("cannot serialize parity report: {error}"))?;
-                fs::write(path, json)
-                    .map_err(|error| format!("cannot write parity report {}: {error}", path.display()))?;
+                fs::write(path, json).map_err(|error| {
+                    format!("cannot write parity report {}: {error}", path.display())
+                })?;
             }
             if unexpected_count == 0 && !config.keep_artifacts {
                 let _ = fs::remove_dir_all(&work_root);
@@ -275,8 +292,12 @@ fn make_work_root(config: &RunConfig) -> Result<PathBuf, String> {
             std::env::temp_dir().join(format!("go-carbon-parity-{}-{nanos}", std::process::id()))
         }
     };
-    fs::create_dir_all(&root)
-        .map_err(|error| format!("cannot create parity work directory {}: {error}", root.display()))?;
+    fs::create_dir_all(&root).map_err(|error| {
+        format!(
+            "cannot create parity work directory {}: {error}",
+            root.display()
+        )
+    })?;
     Ok(root)
 }
 
@@ -342,10 +363,14 @@ fn points_to_keys(points: &[DumpPoint]) -> Vec<PointKey> {
     let mut out: Vec<PointKey> = points
         .iter()
         .filter_map(|point| {
-            point.value_bits.parse::<u64>().ok().map(|value_bits| PointKey {
-                timestamp: point.timestamp,
-                value_bits,
-            })
+            point
+                .value_bits
+                .parse::<u64>()
+                .ok()
+                .map(|value_bits| PointKey {
+                    timestamp: point.timestamp,
+                    value_bits,
+                })
         })
         .collect();
     out.sort();
@@ -494,15 +519,21 @@ impl PairEnv {
 
         let oracle_schema = oracle_dir.join("storage-schemas.conf");
         let subject_schema = subject_dir.join("storage-schemas.conf");
-        fs::write(&oracle_schema, schema).map_err(|error| format!("cannot write oracle schema: {error}"))?;
-        fs::write(&subject_schema, schema).map_err(|error| format!("cannot write subject schema: {error}"))?;
+        fs::write(&oracle_schema, schema)
+            .map_err(|error| format!("cannot write oracle schema: {error}"))?;
+        fs::write(&subject_schema, schema)
+            .map_err(|error| format!("cannot write subject schema: {error}"))?;
 
         let ports = PortReservation::reserve()?;
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_nanos())
             .map_err(|error| format!("system clock before Unix epoch: {error}"))?;
-        let db = format!("go_carbon_parity_{}_{}_{name}", std::process::id(), nanos % 1_000_000_000);
+        let db = format!(
+            "go_carbon_parity_{}_{}_{name}",
+            std::process::id(),
+            nanos % 1_000_000_000
+        );
         let oracle_conf = oracle_dir.join("go-carbon.conf");
         let subject_conf = subject_dir.join("go-carbon.conf");
         let oracle_conf_text = oracle_config(
@@ -551,18 +582,32 @@ impl PairEnv {
             .arg("-config")
             .arg(&oracle_conf)
             .stdin(Stdio::null())
-            .stdout(Stdio::from(oracle_log.try_clone().map_err(|error| error.to_string())?))
+            .stdout(Stdio::from(
+                oracle_log.try_clone().map_err(|error| error.to_string())?,
+            ))
             .stderr(Stdio::from(oracle_log))
             .spawn()
-            .map_err(|error| format!("cannot start oracle {}: {error}", config.oracle_bin.display()))?;
+            .map_err(|error| {
+                format!(
+                    "cannot start oracle {}: {error}",
+                    config.oracle_bin.display()
+                )
+            })?;
         let subject = Command::new(&config.subject_bin)
             .arg("-config")
             .arg(&subject_conf)
             .stdin(Stdio::null())
-            .stdout(Stdio::from(subject_log.try_clone().map_err(|error| error.to_string())?))
+            .stdout(Stdio::from(
+                subject_log.try_clone().map_err(|error| error.to_string())?,
+            ))
             .stderr(Stdio::from(subject_log))
             .spawn()
-            .map_err(|error| format!("cannot start subject {}: {error}", config.subject_bin.display()))?;
+            .map_err(|error| {
+                format!(
+                    "cannot start subject {}: {error}",
+                    config.subject_bin.display()
+                )
+            })?;
 
         let mut env = Self {
             oracle_whisper_dir,
@@ -647,10 +692,9 @@ impl PairEnv {
     }
 
     fn subject_row_count(&self) -> Result<usize, String> {
-        let text = self.clickhouse.execute(&format!(
-            "SELECT count() FROM {}.metrics FINAL",
-            self.db
-        ))?;
+        let text = self
+            .clickhouse
+            .execute(&format!("SELECT count() FROM {}.metrics FINAL", self.db))?;
         text.trim()
             .parse::<usize>()
             .map_err(|error| format!("cannot parse ClickHouse row count {text:?}: {error}"))
@@ -720,7 +764,9 @@ fn parse_subject_rows(text: &str) -> Result<BTreeMap<String, Vec<PointKey>>, Str
             continue;
         }
         let mut parts = line.split('\t');
-        let metric = parts.next().ok_or_else(|| format!("line {}: missing metric", line_number + 1))?;
+        let metric = parts
+            .next()
+            .ok_or_else(|| format!("line {}: missing metric", line_number + 1))?;
         let timestamp = parts
             .next()
             .ok_or_else(|| format!("line {}: missing timestamp", line_number + 1))?
@@ -731,12 +777,10 @@ fn parse_subject_rows(text: &str) -> Result<BTreeMap<String, Vec<PointKey>>, Str
             .ok_or_else(|| format!("line {}: missing value bits", line_number + 1))?
             .parse::<u64>()
             .map_err(|error| format!("line {}: bad value bits: {error}", line_number + 1))?;
-        map.entry(metric.to_string())
-            .or_default()
-            .push(PointKey {
-                timestamp,
-                value_bits,
-            });
+        map.entry(metric.to_string()).or_default().push(PointKey {
+            timestamp,
+            value_bits,
+        });
     }
     for points in map.values_mut() {
         points.sort();
@@ -751,8 +795,8 @@ fn count_whisper_files(root: &Path) -> Result<usize, String> {
     let mut count = 0usize;
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        for entry in fs::read_dir(&dir)
-            .map_err(|error| format!("cannot read {}: {error}", dir.display()))?
+        for entry in
+            fs::read_dir(&dir).map_err(|error| format!("cannot read {}: {error}", dir.display()))?
         {
             let entry = entry.map_err(|error| format!("cannot read directory entry: {error}"))?;
             let path = entry.path();
@@ -791,7 +835,11 @@ fn terminate_child(child: &mut Child) -> Result<(), String> {
     }
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        if child.try_wait().map_err(|error| error.to_string())?.is_some() {
+        if child
+            .try_wait()
+            .map_err(|error| error.to_string())?
+            .is_some()
+        {
             return Ok(());
         }
         if Instant::now() >= deadline {
@@ -998,7 +1046,12 @@ fn run_core(
     now: i64,
     base: i64,
 ) -> Result<Vec<ScenarioResult>, String> {
-    let mut env = PairEnv::start(config, &work_root.join("core"), "core", SINGLE_ARCHIVE_SCHEMA)?;
+    let mut env = PairEnv::start(
+        config,
+        &work_root.join("core"),
+        "core",
+        SINGLE_ARCHIVE_SCHEMA,
+    )?;
     let tcp = core_tcp_payload(now, base);
     send_tcp(env.oracle_tcp, tcp.as_bytes())?;
     send_tcp(env.subject_tcp, tcp.as_bytes())?;
@@ -1070,12 +1123,7 @@ fn run_core(
         let subject_scoped = filter_map(&subject_map, spec.prefixes);
         let expected_scoped = filter_map(&expected, spec.prefixes);
         let differs = if spec.scope == "in_contract" {
-            compare_in_contract(
-                &oracle_scoped,
-                &subject_scoped,
-                &expected_scoped,
-                spec.name,
-            )
+            compare_in_contract(&oracle_scoped, &subject_scoped, &expected_scoped, spec.name)
         } else {
             compare_deliberate(
                 spec.name,
@@ -1168,7 +1216,12 @@ fn compare_in_contract(
                 expected: Some(expected_points.clone()),
                 oracle: oracle_points.clone(),
                 subject: subject_points.clone(),
-                counterexample: counterexample_line(scenario, key, &expected_points, &oracle_points),
+                counterexample: counterexample_line(
+                    scenario,
+                    key,
+                    &expected_points,
+                    &oracle_points,
+                ),
             });
         }
         if subject_points != expected_points {
@@ -1178,7 +1231,12 @@ fn compare_in_contract(
                 expected: Some(expected_points.clone()),
                 oracle: oracle_points.clone(),
                 subject: subject_points.clone(),
-                counterexample: counterexample_line(scenario, key, &expected_points, &subject_points),
+                counterexample: counterexample_line(
+                    scenario,
+                    key,
+                    &expected_points,
+                    &subject_points,
+                ),
             });
         }
     }
@@ -1265,10 +1323,18 @@ fn run_multi_archive(
     now: i64,
     base: i64,
 ) -> Result<MultiResult, String> {
-    let mut env = PairEnv::start(config, &work_root.join("multi"), "multi", MULTI_ARCHIVE_SCHEMA)?;
+    let mut env = PairEnv::start(
+        config,
+        &work_root.join("multi"),
+        "multi",
+        MULTI_ARCHIVE_SCHEMA,
+    )?;
     let mut payload = String::new();
     for (index, value) in [10.0, 20.0, 30.0, 40.0, 50.0].iter().enumerate() {
-        payload.push_str(&format!("multi.rollup {value} {}\n", base - 60 * (index as i64 + 1)));
+        payload.push_str(&format!(
+            "multi.rollup {value} {}\n",
+            base - 60 * (index as i64 + 1)
+        ));
     }
     send_tcp(env.oracle_tcp, payload.as_bytes())?;
     send_tcp(env.subject_tcp, payload.as_bytes())?;
@@ -1309,8 +1375,13 @@ fn run_multi_archive(
             kind: "expected_rollup_not_observed".to_string(),
             expected: None,
             oracle: Vec::new(),
-            subject: subject_scoped.get("multi.rollup").cloned().unwrap_or_default(),
-            counterexample: "multi_archive_rollups: no lower-archive aggregate was observed in the oracle".to_string(),
+            subject: subject_scoped
+                .get("multi.rollup")
+                .cloned()
+                .unwrap_or_default(),
+            counterexample:
+                "multi_archive_rollups: no lower-archive aggregate was observed in the oracle"
+                    .to_string(),
         });
     }
     let status = if unexpected.is_empty() {
@@ -1375,14 +1446,8 @@ fn expected_core_series(base: i64) -> BTreeMap<String, Vec<PointKey>> {
     add("pickle.strings", &[(base - 300, 2.5)]);
     add("pickle.skips", &[(base - 240, 4.0)]);
     add("pickle.tuple", &[(base - 300, 5.0)]);
-    add(
-        "tags.multi;tag1=alpha;tag2=beta",
-        &[(base - 120, 2.5)],
-    );
-    add(
-        "tags.dup;tag1=value3;tag2=value.2",
-        &[(base - 180, 3.5)],
-    );
+    add("tags.multi;tag1=alpha;tag2=beta", &[(base - 120, 2.5)]);
+    add("tags.dup;tag1=value3;tag2=value.2", &[(base - 180, 3.5)]);
     map
 }
 
@@ -1426,7 +1491,7 @@ fn core_tcp_payload(now: i64, base: i64) -> String {
         format!("tags.invalid;=v 1 {}\n", base - 120),
         "badline\n".to_string(),
         format!("tcp.invalid.nan nan {}\n", base - 120),
-        format!("tcp.invalid.ts 1 nan\n"),
+        "tcp.invalid.ts 1 nan\n".to_string(),
         "a.b 1 2 extra\n".to_string(),
         "\n".to_string(),
         format!("deliberate.retention_boundary 1.0 {}\n", base - 120),

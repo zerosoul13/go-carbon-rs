@@ -526,9 +526,7 @@ mod tests {
         let rendered = metrics.render(&std::collections::BTreeMap::new());
         assert!(rendered.contains("brownfield_ingest_points_received_total{protocol=\"tcp\"} 4"));
         assert!(rendered.contains("brownfield_ingest_points_accepted_total 2"));
-        assert!(
-            rendered.contains("brownfield_ingest_points_rejected_total{reason=\"parse\"} 2")
-        );
+        assert!(rendered.contains("brownfield_ingest_points_rejected_total{reason=\"parse\"} 2"));
     }
 
     #[test]
@@ -552,9 +550,7 @@ mod tests {
         let rendered = metrics.render(&std::collections::BTreeMap::new());
         assert!(rendered.contains("brownfield_ingest_points_received_total{protocol=\"udp\"} 4"));
         assert!(rendered.contains("brownfield_ingest_points_accepted_total 3"));
-        assert!(
-            rendered.contains("brownfield_ingest_points_rejected_total{reason=\"parse\"} 1")
-        );
+        assert!(rendered.contains("brownfield_ingest_points_rejected_total{reason=\"parse\"} 1"));
     }
 
     #[test]
