@@ -260,6 +260,7 @@ fn handle_tcp_connection(
                     eprintln!("go-carbon-rs: receiver {name}: unfinished line from {peer}");
                     break;
                 }
+                metrics.record_received(protocol, 1);
                 match parse::parse_plain_line(&line) {
                     Ok(plain) => {
                         metrics.record_accepted(protocol, 1);
@@ -313,6 +314,7 @@ fn start_udp(
             match socket.recv_from(&mut buffer) {
                 Ok((length, peer)) => {
                     for line in buffer[..length].split_inclusive(|byte| *byte == b'\n') {
+                        metrics.record_received(protocol, 1);
                         match parse::parse_plain_line(line) {
                             Ok(plain) => {
                                 metrics.record_accepted(protocol, 1);
@@ -522,11 +524,10 @@ mod tests {
         wait_for(|| metrics.cache_points() >= 2);
         receivers.stop();
         let rendered = metrics.render(&std::collections::BTreeMap::new());
+        assert!(rendered.contains("brownfield_ingest_points_received_total{protocol=\"tcp\"} 4"));
+        assert!(rendered.contains("brownfield_ingest_points_accepted_total 2"));
         assert!(
-            rendered.contains("go_carbon_points_total{protocol=\"tcp\",result=\"accepted\"} 2")
-        );
-        assert!(
-            rendered.contains("go_carbon_points_total{protocol=\"tcp\",result=\"rejected\"} 2")
+            rendered.contains("brownfield_ingest_points_rejected_total{reason=\"parse\"} 2")
         );
     }
 
@@ -549,11 +550,10 @@ mod tests {
         wait_for(|| metrics.cache_points() >= 3);
         receivers.stop();
         let rendered = metrics.render(&std::collections::BTreeMap::new());
+        assert!(rendered.contains("brownfield_ingest_points_received_total{protocol=\"udp\"} 4"));
+        assert!(rendered.contains("brownfield_ingest_points_accepted_total 3"));
         assert!(
-            rendered.contains("go_carbon_points_total{protocol=\"udp\",result=\"accepted\"} 3")
-        );
-        assert!(
-            rendered.contains("go_carbon_points_total{protocol=\"udp\",result=\"rejected\"} 1")
+            rendered.contains("brownfield_ingest_points_rejected_total{reason=\"parse\"} 1")
         );
     }
 
@@ -583,13 +583,11 @@ mod tests {
         wait_for(|| {
             metrics
                 .render(&std::collections::BTreeMap::new())
-                .contains("go_carbon_points_total{protocol=\"pickle\",result=\"rejected\"} 1")
+                .contains("brownfield_ingest_points_rejected_total{reason=\"parse\"} 1")
         });
         receivers.stop();
         let rendered = metrics.render(&std::collections::BTreeMap::new());
-        assert!(
-            rendered.contains("go_carbon_points_total{protocol=\"pickle\",result=\"accepted\"} 4")
-        );
+        assert!(rendered.contains("brownfield_ingest_points_accepted_total 4"));
     }
 
     #[test]

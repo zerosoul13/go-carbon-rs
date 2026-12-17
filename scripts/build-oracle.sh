@@ -10,6 +10,7 @@ if [ ! -d "$src/.git" ]; then
 fi
 git -C "$src" checkout -q "$commit"
 rm -rf "$src/cmd/bro3-whisperdump"
+mkdir -p "$src/cmd"
 cp -r "$root/scripts/oracle/whisperdump" "$src/cmd/bro3-whisperdump"
 mkdir -p "$root/target/oracle"
 (

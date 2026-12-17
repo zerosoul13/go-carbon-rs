@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use go_carbon_rs::config::Config;
 use go_carbon_rs::input;
-use go_carbon_rs::metrics::{Metrics, MetricsServer, VERSION};
+use go_carbon_rs::metrics::{Metrics, MetricsServer, ReadyCheck, VERSION};
 use go_carbon_rs::pipeline::{FlushOutcome, Pipeline, spawn_persister, unix_now};
 
 const USAGE: &str = "\
@@ -162,12 +162,17 @@ fn run_server(config_path: Option<&str>) -> Result<(), String> {
 
     let receivers = input::start_all(&config, pipeline.clone(), metrics.clone())?;
     let metrics_server = match config.prometheus_listen() {
-        Some(listen) => Some(MetricsServer::start(
-            listen,
-            &config.prometheus.endpoint,
-            config.prometheus.labels.clone(),
-            metrics.clone(),
-        )?),
+        Some(listen) => {
+            let clickhouse = pipeline.clickhouse().clone();
+            let ready: ReadyCheck = Arc::new(move || clickhouse.ping());
+            Some(MetricsServer::start_with_ready(
+                listen,
+                &config.prometheus.endpoint,
+                config.prometheus.labels.clone(),
+                metrics.clone(),
+                Some(ready),
+            )?)
+        }
         None => None,
     };
     let persister = spawn_persister(pipeline.clone(), stop.clone());

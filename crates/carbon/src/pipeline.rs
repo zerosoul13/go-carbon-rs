@@ -625,11 +625,10 @@ mod tests {
         assert_eq!(outcome.rows_dropped, 1);
         assert_eq!(pipeline.cache_len(), 0);
         let rendered = metrics.render(&BTreeMap::new());
-        assert!(rendered.contains("go_carbon_cache_points 0"));
-        assert!(rendered.contains("go_carbon_persister_backlog_points 0"));
-        assert!(rendered.contains("go_carbon_points_dropped_total{reason=\"retention\"} 1"));
-        assert!(rendered.contains("go_carbon_clickhouse_batch_rows_total 2"));
-        assert!(rendered.contains("go_carbon_clickhouse_flushes_total{result=\"success\"} 1"));
+        assert!(rendered.contains("brownfield_ingest_queue_depth 0"));
+        assert!(rendered.contains("brownfield_ingest_points_rejected_total{reason=\"retention\"} 1"));
+        assert!(rendered.contains("brownfield_ingest_clickhouse_rows_written_total 2"));
+        assert!(rendered.contains("brownfield_ingest_clickhouse_batches_written_total 1"));
     }
 
     #[test]
@@ -657,10 +656,9 @@ mod tests {
         assert!(error.contains("500"), "{error}");
         assert_eq!(pipeline.cache_len(), 2);
         let rendered = metrics.render(&BTreeMap::new());
-        assert!(rendered.contains("go_carbon_cache_points 2"));
-        assert!(rendered.contains("go_carbon_persister_backlog_points 2"));
-        assert!(rendered.contains("go_carbon_clickhouse_flushes_total{result=\"error\"} 1"));
-        assert!(rendered.contains("go_carbon_clickhouse_write_errors_total 1"));
+        assert!(rendered.contains("brownfield_ingest_queue_depth 2"));
+        assert!(rendered.contains("brownfield_ingest_clickhouse_batches_written_total 0"));
+        assert!(rendered.contains("brownfield_ingest_clickhouse_write_errors_total 1"));
 
         let outcome = pipeline.flush_once(now).unwrap();
         server.join().unwrap();
@@ -668,7 +666,7 @@ mod tests {
         assert_eq!(outcome.rows_written, 2);
         assert_eq!(pipeline.cache_len(), 0);
         let rendered = metrics.render(&BTreeMap::new());
-        assert!(rendered.contains("go_carbon_persister_backlog_points 0"));
-        assert!(rendered.contains("go_carbon_clickhouse_flushes_total{result=\"success\"} 1"));
+        assert!(rendered.contains("brownfield_ingest_queue_depth 0"));
+        assert!(rendered.contains("brownfield_ingest_clickhouse_batches_written_total 1"));
     }
 }

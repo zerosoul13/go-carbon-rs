@@ -1,0 +1,298 @@
+{
+  "schema_version": 1,
+  "oracle": "v0.19.1",
+  "oracle_commit": "9a857e8fb988b2ca75d15669d789f617ab014328",
+  "reference_now": 1797539584,
+  "scenarios": [
+    {
+      "name": "tcp_plaintext_values",
+      "scope": "in_contract",
+      "description": "TCP plaintext values, Go float forms, negative zero, and infinities",
+      "expected_series": 7,
+      "oracle_series": 7,
+      "subject_series": 7,
+      "status": "pass",
+      "differences": []
+    },
+    {
+      "name": "tcp_alignment_and_duplicates",
+      "scope": "in_contract",
+      "description": "Epoch alignment and newest-timestamp/last-input duplicate resolution",
+      "expected_series": 3,
+      "oracle_series": 3,
+      "subject_series": 3,
+      "status": "pass",
+      "differences": []
+    },
+    {
+      "name": "tcp_future_timestamp",
+      "scope": "in_contract",
+      "description": "A future timestamp within retention is stored and aligned",
+      "expected_series": 1,
+      "oracle_series": 1,
+      "subject_series": 1,
+      "status": "pass",
+      "differences": []
+    },
+    {
+      "name": "udp_plaintext",
+      "scope": "in_contract",
+      "description": "UDP lines, invalid lines, and a trailing fragment without newline",
+      "expected_series": 4,
+      "oracle_series": 4,
+      "subject_series": 4,
+      "status": "pass",
+      "differences": []
+    },
+    {
+      "name": "pickle_protocols_0_to_5",
+      "scope": "in_contract",
+      "description": "Python pickle protocols 0 through 5 over the framed pickle listener",
+      "expected_series": 6,
+      "oracle_series": 6,
+      "subject_series": 6,
+      "status": "pass",
+      "differences": []
+    },
+    {
+      "name": "pickle_multi_series_and_merges",
+      "scope": "in_contract",
+      "description": "Multi-point series, duplicate timestamps, repeated series names, and tuple top level",
+      "expected_series": 4,
+      "oracle_series": 4,
+      "subject_series": 4,
+      "status": "pass",
+      "differences": []
+    },
+    {
+      "name": "pickle_strings_and_skips",
+      "scope": "in_contract",
+      "description": "Numeric strings, NaN/Inf skipping, and rejected malformed shapes",
+      "expected_series": 2,
+      "oracle_series": 2,
+      "subject_series": 2,
+      "status": "pass",
+      "differences": []
+    },
+    {
+      "name": "tags_normalization",
+      "scope": "in_contract",
+      "description": "go-carbon tagged metric ordering, duplicate-key resolution, and invalid segments",
+      "expected_series": 2,
+      "oracle_series": 2,
+      "subject_series": 2,
+      "status": "pass",
+      "differences": []
+    },
+    {
+      "name": "invalid_inputs_and_retention_drops",
+      "scope": "in_contract",
+      "description": "Malformed plaintext, trailing TCP fragments, out-of-retention-only series, and bad frames produce no stored points",
+      "expected_series": 0,
+      "oracle_series": 0,
+      "subject_series": 0,
+      "status": "pass",
+      "differences": []
+    },
+    {
+      "name": "pickle_negative_integer_value",
+      "scope": "deliberate_difference",
+      "description": "Upstream og-rek decodes BININT -1 as 4294967295; Rust preserves -1",
+      "expected_series": 0,
+      "oracle_series": 1,
+      "subject_series": 1,
+      "status": "documented_difference",
+      "differences": [
+        {
+          "metric": "deliberate.negative_value",
+          "kind": "oracle_subject_mismatch",
+          "expected": null,
+          "oracle": [
+            {
+              "timestamp": 1797539460,
+              "value_bits": 4751297606873776128
+            }
+          ],
+          "subject": [
+            {
+              "timestamp": 1797539460,
+              "value_bits": 13830554455654793216
+            }
+          ],
+          "counterexample": "pickle_negative_integer_value: metric deliberate.negative_value differs: left=[(1797539460,0x41efffffffe00000)] right=[(1797539460,0xbff0000000000000)]"
+        }
+      ]
+    },
+    {
+      "name": "pickle_negative_timestamp",
+      "scope": "deliberate_difference",
+      "description": "Upstream wraps a negative timestamp to uint32 and creates an empty Whisper file; Rust rejects the frame",
+      "expected_series": 0,
+      "oracle_series": 0,
+      "subject_series": 0,
+      "status": "documented_difference",
+      "differences": [
+        {
+          "metric": "deliberate.negative_timestamp",
+          "kind": "oracle_empty_series_only",
+          "expected": null,
+          "oracle": [],
+          "subject": [],
+          "counterexample": "pickle_negative_timestamp: oracle created an empty Whisper series for deliberate.negative_timestamp, while the Rust subject produced no series or rows"
+        }
+      ]
+    },
+    {
+      "name": "retention_boundary_upstream_quirk",
+      "scope": "deliberate_difference",
+      "description": "Upstream go-whisper drops an entire batch when the oldest point is outside retention; Rust keeps in-retention points",
+      "expected_series": 0,
+      "oracle_series": 0,
+      "subject_series": 1,
+      "status": "documented_difference",
+      "differences": [
+        {
+          "metric": "deliberate.retention_boundary",
+          "kind": "oracle_subject_mismatch",
+          "expected": null,
+          "oracle": [],
+          "subject": [
+            {
+              "timestamp": 1797539460,
+              "value_bits": 4607182418800017408
+            }
+          ],
+          "counterexample": "retention_boundary_upstream_quirk: metric deliberate.retention_boundary differs: left=[] right=[(1797539460,0x3ff0000000000000)]"
+        }
+      ]
+    },
+    {
+      "name": "multi_archive_rollups",
+      "scope": "deliberate_difference",
+      "description": "go-whisper propagates aggregates into lower archives; the ClickHouse slice stores raw rows only",
+      "expected_series": 1,
+      "oracle_series": 2,
+      "subject_series": 1,
+      "status": "documented_difference",
+      "differences": [
+        {
+          "metric": "multi.rollup",
+          "kind": "whisper_archive_rollup",
+          "expected": null,
+          "oracle": [
+            {
+              "timestamp": 1797539400,
+              "value_bits": 4626322717216342016
+            }
+          ],
+          "subject": [
+            {
+              "timestamp": 1797539280,
+              "value_bits": 4632233691727265792
+            },
+            {
+              "timestamp": 1797539340,
+              "value_bits": 4630826316843712512
+            },
+            {
+              "timestamp": 1797539400,
+              "value_bits": 4629137466983448576
+            },
+            {
+              "timestamp": 1797539460,
+              "value_bits": 4626322717216342016
+            },
+            {
+              "timestamp": 1797539520,
+              "value_bits": 4621819117588971520
+            }
+          ],
+          "counterexample": "multi_archive_rollups: oracle propagated lower-archive aggregate(s) [(1797539400,0x4034000000000000)] for multi.rollup; Rust ClickHouse stores only raw aligned rows [(1797539280,0x4049000000000000),(1797539340,0x4044000000000000),(1797539400,0x403e000000000000),(1797539460,0x4034000000000000),(1797539520,0x4024000000000000)]"
+        }
+      ]
+    }
+  ],
+  "deliberate_differences": [
+    {
+      "metric": "deliberate.negative_value",
+      "kind": "oracle_subject_mismatch",
+      "expected": null,
+      "oracle": [
+        {
+          "timestamp": 1797539460,
+          "value_bits": 4751297606873776128
+        }
+      ],
+      "subject": [
+        {
+          "timestamp": 1797539460,
+          "value_bits": 13830554455654793216
+        }
+      ],
+      "counterexample": "pickle_negative_integer_value: metric deliberate.negative_value differs: left=[(1797539460,0x41efffffffe00000)] right=[(1797539460,0xbff0000000000000)]"
+    },
+    {
+      "metric": "deliberate.negative_timestamp",
+      "kind": "oracle_empty_series_only",
+      "expected": null,
+      "oracle": [],
+      "subject": [],
+      "counterexample": "pickle_negative_timestamp: oracle created an empty Whisper series for deliberate.negative_timestamp, while the Rust subject produced no series or rows"
+    },
+    {
+      "metric": "deliberate.retention_boundary",
+      "kind": "oracle_subject_mismatch",
+      "expected": null,
+      "oracle": [],
+      "subject": [
+        {
+          "timestamp": 1797539460,
+          "value_bits": 4607182418800017408
+        }
+      ],
+      "counterexample": "retention_boundary_upstream_quirk: metric deliberate.retention_boundary differs: left=[] right=[(1797539460,0x3ff0000000000000)]"
+    },
+    {
+      "metric": "multi.rollup",
+      "kind": "whisper_archive_rollup",
+      "expected": null,
+      "oracle": [
+        {
+          "timestamp": 1797539400,
+          "value_bits": 4626322717216342016
+        }
+      ],
+      "subject": [
+        {
+          "timestamp": 1797539280,
+          "value_bits": 4632233691727265792
+        },
+        {
+          "timestamp": 1797539340,
+          "value_bits": 4630826316843712512
+        },
+        {
+          "timestamp": 1797539400,
+          "value_bits": 4629137466983448576
+        },
+        {
+          "timestamp": 1797539460,
+          "value_bits": 4626322717216342016
+        },
+        {
+          "timestamp": 1797539520,
+          "value_bits": 4621819117588971520
+        }
+      ],
+      "counterexample": "multi_archive_rollups: oracle propagated lower-archive aggregate(s) [(1797539400,0x4034000000000000)] for multi.rollup; Rust ClickHouse stores only raw aligned rows [(1797539280,0x4049000000000000),(1797539340,0x4044000000000000),(1797539400,0x403e000000000000),(1797539460,0x4034000000000000),(1797539520,0x4024000000000000)]"
+    }
+  ],
+  "unexpected_differences": [],
+  "summary": {
+    "in_contract_scenarios": 9,
+    "in_contract_passed": 9,
+    "in_contract_failed": 0,
+    "documented_differences": 4,
+    "unexpected_differences": 0
+  }
+}

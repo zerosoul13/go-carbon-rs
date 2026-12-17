@@ -103,6 +103,11 @@ impl ClickHouseClient {
         self.execute(sql)
     }
 
+    /// Liveness probe used by the `/readyz` endpoint.
+    pub fn ping(&self) -> bool {
+        self.execute("SELECT 1").is_ok()
+    }
+
     /// Inserts rows using `FORMAT RowBinary`. Returns `(rows, bytes)`.
     pub fn insert_rows(&self, rows: &[Row]) -> Result<(usize, usize), String> {
         if rows.is_empty() {

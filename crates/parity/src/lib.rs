@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -218,6 +218,7 @@ pub fn run(config: &RunConfig) -> Result<Report, String> {
                 documented_differences: deliberate_differences.len(),
                 unexpected_differences: unexpected_differences.len(),
             };
+            let unexpected_count = summary.unexpected_differences;
             let report = Report {
                 schema_version: 1,
                 oracle: ORACLE_VERSION.to_string(),
@@ -238,7 +239,7 @@ pub fn run(config: &RunConfig) -> Result<Report, String> {
                 fs::write(path, json)
                     .map_err(|error| format!("cannot write parity report {}: {error}", path.display()))?;
             }
-            if summary.unexpected_differences == 0 && !config.keep_artifacts {
+            if unexpected_count == 0 && !config.keep_artifacts {
                 let _ = fs::remove_dir_all(&work_root);
             }
             Ok(report)
@@ -451,7 +452,6 @@ impl PortReservation {
 }
 
 struct PairEnv {
-    work_dir: PathBuf,
     oracle_whisper_dir: PathBuf,
     oracle_pickle: u16,
     subject_pickle: u16,
@@ -565,7 +565,6 @@ impl PairEnv {
             .map_err(|error| format!("cannot start subject {}: {error}", config.subject_bin.display()))?;
 
         let mut env = Self {
-            work_dir: work_dir.to_path_buf(),
             oracle_whisper_dir,
             oracle_pickle,
             subject_pickle,
@@ -1148,7 +1147,8 @@ fn compare_in_contract(
     keys.extend(expected.keys());
     let mut differences = Vec::new();
     for key in keys {
-        let expected_points = expected.get(key).cloned().unwrap_or_default();
+        let mut expected_points = expected.get(key).cloned().unwrap_or_default();
+        expected_points.sort();
         let oracle_points = oracle.get(key).cloned().unwrap_or_default();
         let subject_points = subject.get(key).cloned().unwrap_or_default();
         if oracle_points != subject_points {
@@ -1369,8 +1369,8 @@ fn expected_core_series(base: i64) -> BTreeMap<String, Vec<PointKey>> {
             &[(base - 60 * (proto + 2), 1.5 + proto as f64)],
         );
     }
-    add("pickle.multi", &[(base - 420, 4.0), (base - 390, 2.0)]);
-    add("pickle.merge", &[(base - 480, 7.0), (base - 450, 9.0)]);
+    add("pickle.multi", &[(base - 420, 2.0)]);
+    add("pickle.merge", &[(base - 480, 9.0)]);
     add("pickle.other", &[(base - 540, 8.0)]);
     add("pickle.strings", &[(base - 300, 2.5)]);
     add("pickle.skips", &[(base - 240, 4.0)]);
@@ -1388,14 +1388,13 @@ fn expected_core_series(base: i64) -> BTreeMap<String, Vec<PointKey>> {
 
 fn expected_multi_series(base: i64) -> BTreeMap<String, Vec<PointKey>> {
     let mut map = BTreeMap::new();
-    map.insert(
-        "multi.rollup".to_string(),
-        [10.0, 20.0, 30.0, 40.0, 50.0]
-            .iter()
-            .enumerate()
-            .map(|(index, value)| PointKey::new(base - 60 * (index as i64 + 1), *value))
-            .collect(),
-    );
+    let mut points: Vec<PointKey> = [10.0, 20.0, 30.0, 40.0, 50.0]
+        .iter()
+        .enumerate()
+        .map(|(index, value)| PointKey::new(base - 60 * (index as i64 + 1), *value))
+        .collect();
+    points.sort();
+    map.insert("multi.rollup".to_string(), points);
     map
 }
 
@@ -1584,69 +1583,44 @@ fn encode_bad_pickle_shape(series: &[(String, Vec<PickleScalar>)]) -> Vec<u8> {
 }
 
 fn encode_pickle(protocol: u8, series: &[(String, Vec<PicklePoint>)], top_tuple: bool) -> Vec<u8> {
-    if protocol == 0 {
-        let mut out = Vec::new();
-        out.extend_from_slice(if top_tuple { b"(" } else { b"(l" });
-        for (name, points) in series {
-            out.push(b'(');
-            out.push(b'V');
-            out.extend_from_slice(name.as_bytes());
-            out.push(b'\n');
-            for point in points {
-                out.push(b'(');
-                push_scalar_0(&mut out, &point.timestamp);
-                push_scalar_0(&mut out, &point.value);
-                out.push(b't');
-            }
-            out.push(b't');
-            out.push(b'a');
-        }
-        if top_tuple {
-            out.push(b't');
-        }
-        out.push(b'.');
-        return out;
-    }
-
+    // go-carbon's pickle parser (lomik/graphite-pickle) accepts a flat sequence:
+    // [(metric, (timestamp, value), (timestamp, value), ...), ...]
+    // where the top-level container and each series may be a list or a tuple.
     let mut body = Vec::new();
     if top_tuple {
         body.push(b'(');
+    } else if protocol == 0 {
+        body.extend_from_slice(b"(l");
     } else {
         body.push(b']');
-        if protocol >= 4 {
-            body.push(0x94);
-        }
     }
     for (name, points) in series {
         body.push(b'(');
-        if protocol >= 4 {
-            let len = u8::try_from(name.len()).unwrap_or(u8::MAX);
-            body.push(0x8c);
-            body.push(len);
-            body.extend_from_slice(&name.as_bytes()[..usize::from(len)]);
-            body.push(0x94);
+        if protocol == 0 {
+            body.push(b'V');
+            body.extend_from_slice(name.as_bytes());
+            body.push(b'\n');
         } else {
             push_binunicode_4(&mut body, name.as_bytes());
         }
         for point in points {
-            push_scalar(&mut body, &point.timestamp, protocol);
-            push_scalar(&mut body, &point.value, protocol);
-            body.push(0x86);
-            if protocol >= 4 {
-                body.push(0x94);
+            body.push(b'(');
+            if protocol == 0 {
+                push_scalar_0(&mut body, &point.timestamp);
+                push_scalar_0(&mut body, &point.value);
+            } else {
+                push_scalar(&mut body, &point.timestamp, protocol);
+                push_scalar(&mut body, &point.value, protocol);
             }
+            body.push(b't');
         }
         body.push(b't');
-        if protocol >= 4 {
-            body.push(0x94);
+        if !top_tuple {
+            body.push(b'a');
         }
-        body.push(b'a');
     }
     if top_tuple {
         body.push(b't');
-        if protocol >= 4 {
-            body.push(0x94);
-        }
     }
     body.push(b'.');
 

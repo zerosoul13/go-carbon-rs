@@ -111,17 +111,18 @@ impl Histogram {
 }
 
 pub struct Metrics {
-    tcp: ProtocolCounts,
-    udp: ProtocolCounts,
-    pickle: ProtocolCounts,
-    dropped: [AtomicU64; DropReason::ALL.len()],
+    received_tcp: AtomicU64,
+    received_udp: AtomicU64,
+    accepted: AtomicU64,
+    rejected_parse: AtomicU64,
+    rejected_invalid: AtomicU64,
+    rejected_retention: AtomicU64,
+    rejected_queue_full: AtomicU64,
     cache_points: AtomicI64,
     persister_backlog_points: AtomicI64,
     batch_rows: AtomicU64,
-    batch_bytes: AtomicU64,
     write_errors: AtomicU64,
-    flushes_success: AtomicU64,
-    flushes_error: AtomicU64,
+    batches_written: AtomicU64,
     write_duration: Histogram,
 }
 
@@ -134,49 +135,64 @@ impl Default for Metrics {
 impl Metrics {
     pub fn new() -> Self {
         Self {
-            tcp: ProtocolCounts::default(),
-            udp: ProtocolCounts::default(),
-            pickle: ProtocolCounts::default(),
-            dropped: std::array::from_fn(|_| AtomicU64::new(0)),
+            received_tcp: AtomicU64::new(0),
+            received_udp: AtomicU64::new(0),
+            accepted: AtomicU64::new(0),
+            rejected_parse: AtomicU64::new(0),
+            rejected_invalid: AtomicU64::new(0),
+            rejected_retention: AtomicU64::new(0),
+            rejected_queue_full: AtomicU64::new(0),
             cache_points: AtomicI64::new(0),
             persister_backlog_points: AtomicI64::new(0),
             batch_rows: AtomicU64::new(0),
-            batch_bytes: AtomicU64::new(0),
             write_errors: AtomicU64::new(0),
-            flushes_success: AtomicU64::new(0),
-            flushes_error: AtomicU64::new(0),
+            batches_written: AtomicU64::new(0),
             write_duration: Histogram::default(),
         }
     }
 
-    fn protocol(&self, protocol: Protocol) -> &ProtocolCounts {
+    pub fn record_received(&self, protocol: Protocol, count: u64) {
+        if count == 0 {
+            return;
+        }
         match protocol {
-            Protocol::Tcp => &self.tcp,
-            Protocol::Udp => &self.udp,
-            Protocol::Pickle => &self.pickle,
+            Protocol::Tcp => {
+                self.received_tcp.fetch_add(count, Ordering::Relaxed);
+            }
+            Protocol::Udp => {
+                self.received_udp.fetch_add(count, Ordering::Relaxed);
+            }
+            Protocol::Pickle => {}
         }
     }
 
-    pub fn record_accepted(&self, protocol: Protocol, count: u64) {
+    pub fn record_accepted(&self, _protocol: Protocol, count: u64) {
         if count > 0 {
-            self.protocol(protocol)
-                .accepted
-                .fetch_add(count, Ordering::Relaxed);
+            self.accepted.fetch_add(count, Ordering::Relaxed);
         }
     }
 
-    pub fn record_rejected(&self, protocol: Protocol, count: u64) {
+    pub fn record_rejected(&self, _protocol: Protocol, count: u64) {
         if count > 0 {
-            self.protocol(protocol)
-                .rejected
-                .fetch_add(count, Ordering::Relaxed);
+            self.rejected_parse.fetch_add(count, Ordering::Relaxed);
         }
     }
 
     pub fn record_dropped(&self, reason: DropReason, count: u64) {
-        if count > 0 {
-            self.dropped[reason_index(reason)].fetch_add(count, Ordering::Relaxed);
+        if count == 0 {
+            return;
         }
+        let counter = match reason {
+            DropReason::InvalidName
+            | DropReason::TagsNormalize
+            | DropReason::NoSchema
+            | DropReason::TimestampRange => &self.rejected_invalid,
+            DropReason::Retention => &self.rejected_retention,
+            DropReason::CacheOverflow | DropReason::ShutdownUnflushed => {
+                &self.rejected_queue_full
+            }
+        };
+        counter.fetch_add(count, Ordering::Relaxed);
     }
 
     pub fn cache_added(&self, count: i64) {
@@ -198,18 +214,15 @@ impl Metrics {
             .fetch_sub(count, Ordering::Relaxed);
     }
 
-    pub fn record_flush_success(&self, rows: u64, bytes: u64, duration: Duration) {
+    pub fn record_flush_success(&self, rows: u64, _bytes: u64, duration: Duration) {
         self.write_duration.observe(duration);
         self.batch_rows.fetch_add(rows, Ordering::Relaxed);
-        self.batch_bytes.fetch_add(bytes, Ordering::Relaxed);
-        self.flushes_success.fetch_add(1, Ordering::Relaxed);
+        self.batches_written.fetch_add(1, Ordering::Relaxed);
         self.backlog_resolved(rows as i64);
     }
 
-    pub fn record_flush_error(&self, duration: Duration) {
-        self.write_duration.observe(duration);
+    pub fn record_flush_error(&self, _duration: Duration) {
         self.write_errors.fetch_add(1, Ordering::Relaxed);
-        self.flushes_error.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn cache_points(&self) -> i64 {
@@ -222,129 +235,98 @@ impl Metrics {
 
     pub fn render(&self, extra_labels: &BTreeMap<String, String>) -> String {
         let mut out = String::new();
-        out.push_str("# HELP go_carbon_build_info Build information for go-carbon-rs.\n");
-        out.push_str("# TYPE go_carbon_build_info gauge\n");
+        out.push_str(
+            "# HELP brownfield_ingest_points_received_total Carbon plaintext points received by protocol.\n",
+        );
+        out.push_str("# TYPE brownfield_ingest_points_received_total counter\n");
         write_sample(
             &mut out,
-            "go_carbon_build_info",
-            &[("version", VERSION.to_string())],
+            "brownfield_ingest_points_received_total",
+            &[("protocol", "tcp".to_string())],
             extra_labels,
-            1.0,
+            self.received_tcp.load(Ordering::Relaxed) as f64,
+        );
+        write_sample(
+            &mut out,
+            "brownfield_ingest_points_received_total",
+            &[("protocol", "udp".to_string())],
+            extra_labels,
+            self.received_udp.load(Ordering::Relaxed) as f64,
         );
 
         out.push_str(
-            "# HELP go_carbon_points_total Carbon points accepted or rejected by a receiver.\n",
+            "# HELP brownfield_ingest_points_accepted_total Points accepted by validation and queued for ClickHouse.\n",
         );
-        out.push_str("# TYPE go_carbon_points_total counter\n");
-        for protocol in Protocol::ALL {
-            let counts = self.protocol(protocol);
+        out.push_str("# TYPE brownfield_ingest_points_accepted_total counter\n");
+        write_sample(
+            &mut out,
+            "brownfield_ingest_points_accepted_total",
+            &[],
+            extra_labels,
+            self.accepted.load(Ordering::Relaxed) as f64,
+        );
+
+        out.push_str(
+            "# HELP brownfield_ingest_points_rejected_total Points rejected before reaching ClickHouse, by reason.\n",
+        );
+        out.push_str("# TYPE brownfield_ingest_points_rejected_total counter\n");
+        for (reason, counter) in [
+            ("parse", &self.rejected_parse),
+            ("invalid", &self.rejected_invalid),
+            ("retention", &self.rejected_retention),
+            ("queue_full", &self.rejected_queue_full),
+        ] {
             write_sample(
                 &mut out,
-                "go_carbon_points_total",
-                &[
-                    ("protocol", protocol.as_str().to_string()),
-                    ("result", "accepted".to_string()),
-                ],
+                "brownfield_ingest_points_rejected_total",
+                &[("reason", reason.to_string())],
                 extra_labels,
-                counts.accepted.load(Ordering::Relaxed) as f64,
-            );
-            write_sample(
-                &mut out,
-                "go_carbon_points_total",
-                &[
-                    ("protocol", protocol.as_str().to_string()),
-                    ("result", "rejected".to_string()),
-                ],
-                extra_labels,
-                counts.rejected.load(Ordering::Relaxed) as f64,
+                counter.load(Ordering::Relaxed) as f64,
             );
         }
 
-        out.push_str("# HELP go_carbon_points_dropped_total Points dropped after parsing.\n");
-        out.push_str("# TYPE go_carbon_points_dropped_total counter\n");
-        for reason in DropReason::ALL {
-            write_sample(
-                &mut out,
-                "go_carbon_points_dropped_total",
-                &[("reason", reason.as_str().to_string())],
-                extra_labels,
-                self.dropped[reason_index(reason)].load(Ordering::Relaxed) as f64,
-            );
-        }
-
-        out.push_str("# HELP go_carbon_cache_points Points currently buffered in the cache.\n");
-        out.push_str("# TYPE go_carbon_cache_points gauge\n");
+        out.push_str("# HELP brownfield_ingest_clickhouse_rows_written_total Rows written to ClickHouse.\n");
+        out.push_str("# TYPE brownfield_ingest_clickhouse_rows_written_total counter\n");
         write_sample(
             &mut out,
-            "go_carbon_cache_points",
-            &[],
-            extra_labels,
-            self.cache_points() as f64,
-        );
-
-        out.push_str("# HELP go_carbon_persister_backlog_points Points accepted but not yet written to ClickHouse.\n");
-        out.push_str("# TYPE go_carbon_persister_backlog_points gauge\n");
-        write_sample(
-            &mut out,
-            "go_carbon_persister_backlog_points",
-            &[],
-            extra_labels,
-            self.persister_backlog_points() as f64,
-        );
-
-        out.push_str("# HELP go_carbon_clickhouse_batch_rows_total Rows written to ClickHouse.\n");
-        out.push_str("# TYPE go_carbon_clickhouse_batch_rows_total counter\n");
-        write_sample(
-            &mut out,
-            "go_carbon_clickhouse_batch_rows_total",
+            "brownfield_ingest_clickhouse_rows_written_total",
             &[],
             extra_labels,
             self.batch_rows.load(Ordering::Relaxed) as f64,
         );
 
-        out.push_str(
-            "# HELP go_carbon_clickhouse_batch_bytes_total RowBinary bytes sent to ClickHouse.\n",
-        );
-        out.push_str("# TYPE go_carbon_clickhouse_batch_bytes_total counter\n");
+        out.push_str("# HELP brownfield_ingest_clickhouse_write_errors_total Failed ClickHouse write attempts.\n");
+        out.push_str("# TYPE brownfield_ingest_clickhouse_write_errors_total counter\n");
         write_sample(
             &mut out,
-            "go_carbon_clickhouse_batch_bytes_total",
-            &[],
-            extra_labels,
-            self.batch_bytes.load(Ordering::Relaxed) as f64,
-        );
-
-        out.push_str(
-            "# HELP go_carbon_clickhouse_write_errors_total Failed ClickHouse batch writes.\n",
-        );
-        out.push_str("# TYPE go_carbon_clickhouse_write_errors_total counter\n");
-        write_sample(
-            &mut out,
-            "go_carbon_clickhouse_write_errors_total",
+            "brownfield_ingest_clickhouse_write_errors_total",
             &[],
             extra_labels,
             self.write_errors.load(Ordering::Relaxed) as f64,
         );
 
-        out.push_str("# HELP go_carbon_clickhouse_flushes_total ClickHouse flush attempts.\n");
-        out.push_str("# TYPE go_carbon_clickhouse_flushes_total counter\n");
+        out.push_str("# HELP brownfield_ingest_clickhouse_batches_written_total Successful ClickHouse batches.\n");
+        out.push_str("# TYPE brownfield_ingest_clickhouse_batches_written_total counter\n");
         write_sample(
             &mut out,
-            "go_carbon_clickhouse_flushes_total",
-            &[("result", "success".to_string())],
+            "brownfield_ingest_clickhouse_batches_written_total",
+            &[],
             extra_labels,
-            self.flushes_success.load(Ordering::Relaxed) as f64,
-        );
-        write_sample(
-            &mut out,
-            "go_carbon_clickhouse_flushes_total",
-            &[("result", "error".to_string())],
-            extra_labels,
-            self.flushes_error.load(Ordering::Relaxed) as f64,
+            self.batches_written.load(Ordering::Relaxed) as f64,
         );
 
-        out.push_str("# HELP go_carbon_clickhouse_write_duration_seconds ClickHouse batch write latency in seconds.\n");
-        out.push_str("# TYPE go_carbon_clickhouse_write_duration_seconds histogram\n");
+        out.push_str("# HELP brownfield_ingest_queue_depth Points waiting to be written to ClickHouse.\n");
+        out.push_str("# TYPE brownfield_ingest_queue_depth gauge\n");
+        write_sample(
+            &mut out,
+            "brownfield_ingest_queue_depth",
+            &[],
+            extra_labels,
+            self.persister_backlog_points() as f64,
+        );
+
+        out.push_str("# HELP brownfield_ingest_clickhouse_write_duration_seconds ClickHouse batch write duration.\n");
+        out.push_str("# TYPE brownfield_ingest_clickhouse_write_duration_seconds histogram\n");
         let count = self.write_duration.count.load(Ordering::Relaxed);
         for (index, label) in HISTOGRAM_BUCKET_LABELS.iter().enumerate() {
             let value = if index < HISTOGRAM_BUCKETS.len() {
@@ -354,7 +336,7 @@ impl Metrics {
             };
             write_sample(
                 &mut out,
-                "go_carbon_clickhouse_write_duration_seconds_bucket",
+                "brownfield_ingest_clickhouse_write_duration_seconds_bucket",
                 &[("le", (*label).to_string())],
                 extra_labels,
                 value as f64,
@@ -364,32 +346,33 @@ impl Metrics {
             self.write_duration.sum_nanos.load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
         write_sample(
             &mut out,
-            "go_carbon_clickhouse_write_duration_seconds_sum",
+            "brownfield_ingest_clickhouse_write_duration_seconds_sum",
             &[],
             extra_labels,
             sum_seconds,
         );
         write_sample(
             &mut out,
-            "go_carbon_clickhouse_write_duration_seconds_count",
+            "brownfield_ingest_clickhouse_write_duration_seconds_count",
             &[],
             extra_labels,
             count as f64,
         );
 
-        out
-    }
-}
+        out.push_str("# HELP brownfield_ingest_build_info Build information.\n");
+        out.push_str("# TYPE brownfield_ingest_build_info gauge\n");
+        write_sample(
+            &mut out,
+            "brownfield_ingest_build_info",
+            &[
+                ("component", "ingest".to_string()),
+                ("version", VERSION.to_string()),
+            ],
+            extra_labels,
+            1.0,
+        );
 
-fn reason_index(reason: DropReason) -> usize {
-    match reason {
-        DropReason::InvalidName => 0,
-        DropReason::TagsNormalize => 1,
-        DropReason::CacheOverflow => 2,
-        DropReason::NoSchema => 3,
-        DropReason::Retention => 4,
-        DropReason::TimestampRange => 5,
-        DropReason::ShutdownUnflushed => 6,
+        out
     }
 }
 
@@ -447,6 +430,8 @@ fn write_sample(
     out.push('\n');
 }
 
+pub type ReadyCheck = Arc<dyn Fn() -> bool + Send + Sync>;
+
 pub struct MetricsServer {
     addr: SocketAddr,
     stop: Arc<AtomicBool>,
@@ -459,6 +444,16 @@ impl MetricsServer {
         endpoint: &str,
         labels: BTreeMap<String, String>,
         metrics: Arc<Metrics>,
+    ) -> Result<Self, String> {
+        Self::start_with_ready(bind, endpoint, labels, metrics, None)
+    }
+
+    pub fn start_with_ready(
+        bind: &str,
+        endpoint: &str,
+        labels: BTreeMap<String, String>,
+        metrics: Arc<Metrics>,
+        ready: Option<ReadyCheck>,
     ) -> Result<Self, String> {
         let listener = TcpListener::bind(crate::config::normalize_listen(bind))
             .map_err(|error| format!("cannot bind metrics server on {bind:?}: {error}"))?;
@@ -478,8 +473,15 @@ impl MetricsServer {
                         let endpoint = endpoint.clone();
                         let labels = labels.clone();
                         let metrics = metrics.clone();
+                        let ready = ready.clone();
                         thread::spawn(move || {
-                            let _ = handle_connection(stream, &endpoint, &labels, &metrics);
+                            let _ = handle_connection(
+                                stream,
+                                &endpoint,
+                                &labels,
+                                &metrics,
+                                ready.as_ref(),
+                            );
                         });
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -523,6 +525,7 @@ fn handle_connection(
     endpoint: &str,
     labels: &BTreeMap<String, String>,
     metrics: &Metrics,
+    ready: Option<&ReadyCheck>,
 ) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
@@ -592,7 +595,7 @@ fn handle_connection(
             body.as_bytes(),
             head_only,
         )
-    } else if path == "/health" || path == "/readyz" {
+    } else if path == "/health" || path == "/healthz" {
         write_response(
             &mut stream,
             200,
@@ -601,6 +604,27 @@ fn handle_connection(
             b"ok\n",
             head_only,
         )
+    } else if path == "/readyz" {
+        let is_ready = ready.is_none_or(|check| check());
+        if is_ready {
+            write_response(
+                &mut stream,
+                200,
+                "OK",
+                "text/plain; charset=utf-8",
+                b"ready\n",
+                head_only,
+            )
+        } else {
+            write_response(
+                &mut stream,
+                503,
+                "Service Unavailable",
+                "text/plain; charset=utf-8",
+                b"clickhouse unavailable\n",
+                head_only,
+            )
+        }
     } else {
         write_response(
             &mut stream,
@@ -640,6 +664,9 @@ mod tests {
     #[test]
     fn renders_contract_metrics() {
         let metrics = Metrics::new();
+        metrics.record_received(Protocol::Tcp, 4);
+        metrics.record_received(Protocol::Udp, 2);
+        metrics.record_received(Protocol::Pickle, 7);
         metrics.record_accepted(Protocol::Tcp, 3);
         metrics.record_rejected(Protocol::Udp, 1);
         metrics.record_dropped(DropReason::Retention, 2);
@@ -650,22 +677,42 @@ mod tests {
         labels.insert("env".to_string(), "test".to_string());
         let rendered = metrics.render(&labels);
         assert!(rendered.contains(
-            "go_carbon_points_total{protocol=\"tcp\",result=\"accepted\",env=\"test\"} 3"
+            "brownfield_ingest_points_received_total{protocol=\"tcp\",env=\"test\"} 4"
         ));
         assert!(rendered.contains(
-            "go_carbon_points_total{protocol=\"udp\",result=\"rejected\",env=\"test\"} 1"
+            "brownfield_ingest_points_received_total{protocol=\"udp\",env=\"test\"} 2"
         ));
-        assert!(
-            rendered
-                .contains("go_carbon_points_dropped_total{reason=\"retention\",env=\"test\"} 2")
-        );
-        assert!(rendered.contains("go_carbon_cache_points{env=\"test\"} 0"));
-        assert!(rendered.contains("go_carbon_persister_backlog_points{env=\"test\"} 1"));
-        assert!(rendered.contains("go_carbon_clickhouse_batch_rows_total{env=\"test\"} 4"));
-        assert!(rendered.contains("go_carbon_clickhouse_batch_bytes_total{env=\"test\"} 128"));
-        assert!(
-            rendered.contains("go_carbon_clickhouse_write_duration_seconds_count{env=\"test\"} 1")
-        );
+        assert!(!rendered.contains("go_carbon_"));
+        assert!(!rendered.contains("protocol=\"pickle\""));
+        assert!(rendered.contains("brownfield_ingest_points_accepted_total{env=\"test\"} 3"));
+        assert!(rendered.contains(
+            "brownfield_ingest_points_rejected_total{reason=\"parse\",env=\"test\"} 1"
+        ));
+        assert!(rendered.contains(
+            "brownfield_ingest_points_rejected_total{reason=\"retention\",env=\"test\"} 2"
+        ));
+        assert!(rendered.contains(
+            "brownfield_ingest_points_rejected_total{reason=\"invalid\",env=\"test\"} 0"
+        ));
+        assert!(rendered.contains(
+            "brownfield_ingest_points_rejected_total{reason=\"queue_full\",env=\"test\"} 0"
+        ));
+        assert!(rendered.contains("brownfield_ingest_queue_depth{env=\"test\"} 1"));
+        assert!(rendered.contains(
+            "brownfield_ingest_clickhouse_rows_written_total{env=\"test\"} 4"
+        ));
+        assert!(rendered.contains(
+            "brownfield_ingest_clickhouse_batches_written_total{env=\"test\"} 1"
+        ));
+        assert!(rendered.contains(
+            "brownfield_ingest_clickhouse_write_errors_total{env=\"test\"} 0"
+        ));
+        assert!(rendered.contains(
+            "brownfield_ingest_clickhouse_write_duration_seconds_count{env=\"test\"} 1"
+        ));
+        assert!(rendered.contains(
+            "brownfield_ingest_build_info{component=\"ingest\",version=\"0.1.0\",env=\"test\"} 1"
+        ));
         assert!(rendered.contains("le=\"+Inf\""));
     }
 
@@ -688,15 +735,52 @@ mod tests {
         };
         let (status, body) = request("/metrics");
         assert!(status.contains("200"));
-        assert!(body.contains("go_carbon_points_total{protocol=\"pickle\",result=\"accepted\"} 1"));
+        assert!(body.contains("brownfield_ingest_points_accepted_total 1"));
         let (status, body) = request("/health");
+        assert!(status.contains("200"));
+        assert!(body.ends_with("ok\n"));
+        let (status, body) = request("/healthz");
         assert!(status.contains("200"));
         assert!(body.ends_with("ok\n"));
         let (status, body) = request("/readyz");
         assert!(status.contains("200"));
-        assert!(body.ends_with("ok\n"));
+        assert!(body.ends_with("ready\n"));
         let (status, _) = request("/missing");
         assert!(status.contains("404"));
+        server.stop();
+    }
+
+    #[test]
+    fn readyz_reflects_clickhouse_readiness() {
+        let metrics = Arc::new(Metrics::new());
+        let ready = Arc::new(AtomicBool::new(false));
+        let check_flag = ready.clone();
+        let server = MetricsServer::start_with_ready(
+            "127.0.0.1:0",
+            "/metrics",
+            BTreeMap::new(),
+            metrics,
+            Some(Arc::new(move || check_flag.load(Ordering::Relaxed))),
+        )
+        .unwrap();
+        let addr = server.addr();
+        let request = |path: &str| {
+            let mut stream = TcpStream::connect(addr).unwrap();
+            write!(stream, "GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut status = String::new();
+            reader.read_line(&mut status).unwrap();
+            let mut body = String::new();
+            reader.read_to_string(&mut body).unwrap();
+            (status, body)
+        };
+        let (status, body) = request("/readyz");
+        assert!(status.contains("503"));
+        assert!(body.contains("clickhouse unavailable"));
+        ready.store(true, Ordering::Relaxed);
+        let (status, body) = request("/readyz");
+        assert!(status.contains("200"));
+        assert!(body.ends_with("ready\n"));
         server.stop();
     }
 }
