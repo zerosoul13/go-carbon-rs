@@ -1,0 +1,902 @@
+{
+  "schema": 1,
+  "environment": {
+    "generated_at": "2026-12-17T22:05:04+00:00",
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "machine": "x86_64",
+    "cpu_model": "AMD Ryzen 7 5700G with Radeon Graphics",
+    "cpu_count": 16,
+    "server_cpus": [
+      0,
+      1
+    ],
+    "loadavg_start": [
+      1.02392578125,
+      1.3056640625,
+      1.7509765625
+    ],
+    "python": "3.13.5",
+    "commit": "8b3ca3d1a669c2052ea9077e571f123b859cd1e5",
+    "dirty": false,
+    "clickhouse_url": "http://127.0.0.1:18324",
+    "clickhouse_version": "26.3.78.119",
+    "clickhouse_settings": {
+      "async_insert": "1",
+      "async_insert_busy_timeout_max_ms": "200",
+      "async_insert_busy_timeout_min_ms": "50",
+      "wait_for_async_insert": "1"
+    },
+    "binaries": {
+      "go": {
+        "path": "/paperclip/instances/default/projects/0193176d-e04d-47b1-8c88-954e486f91d4/87365b83-2dc2-4346-af62-47f94abb0d64/carbon-relay-rs/.paperclip-repositories/go-carbon-rs-16b49e492096/target/oracle/go-carbon",
+        "version": "0.19.1 (development version)",
+        "sha256": "98920bb6a2d86546aa23f6500c6caae5f1251e31c738d139d0b6157ecd0c0727",
+        "pinned_commit": "9a857e8fb988b2ca75d15669d789f617ab014328"
+      },
+      "whisperdump": {
+        "path": "/paperclip/instances/default/projects/0193176d-e04d-47b1-8c88-954e486f91d4/87365b83-2dc2-4346-af62-47f94abb0d64/carbon-relay-rs/.paperclip-repositories/go-carbon-rs-16b49e492096/target/oracle/whisperdump",
+        "sha256": "305b866fb421d96f7cbff3589c6a7b7b991d5ca00ead9496ae5c63025da5c412"
+      },
+      "rust": {
+        "path": "/paperclip/instances/default/projects/0193176d-e04d-47b1-8c88-954e486f91d4/87365b83-2dc2-4346-af62-47f94abb0d64/carbon-relay-rs/.paperclip-repositories/go-carbon-rs-16b49e492096/target/release/go-carbon-rs",
+        "version": "go-carbon-rs 0.1.0 (oracle: go-graphite/go-carbon v0.19.1)",
+        "sha256": "b2eadb7cc0cedc9638f039242653d340fa813ed850ac08f89c5995a117cf9f1f"
+      }
+    },
+    "payload": {
+      "series": 250,
+      "slots_per_series": 14000,
+      "max_unique_pairs": 3500000,
+      "schema": "1s:4h",
+      "seconds_per_point": 1
+    },
+    "loadavg_end": [
+      1.70703125,
+      1.35595703125,
+      1.69970703125
+    ]
+  },
+  "config": {
+    "server_cpus": [
+      0,
+      1
+    ],
+    "runs": 3,
+    "scenarios": [
+      "steady",
+      "throughput"
+    ],
+    "clickhouse_url": "http://127.0.0.1:18324",
+    "server_cpu_count": 2
+  },
+  "binaries": {
+    "go": {
+      "path": "/paperclip/instances/default/projects/0193176d-e04d-47b1-8c88-954e486f91d4/87365b83-2dc2-4346-af62-47f94abb0d64/carbon-relay-rs/.paperclip-repositories/go-carbon-rs-16b49e492096/target/oracle/go-carbon",
+      "version": "0.19.1 (development version)",
+      "sha256": "98920bb6a2d86546aa23f6500c6caae5f1251e31c738d139d0b6157ecd0c0727",
+      "pinned_commit": "9a857e8fb988b2ca75d15669d789f617ab014328"
+    },
+    "whisperdump": {
+      "path": "/paperclip/instances/default/projects/0193176d-e04d-47b1-8c88-954e486f91d4/87365b83-2dc2-4346-af62-47f94abb0d64/carbon-relay-rs/.paperclip-repositories/go-carbon-rs-16b49e492096/target/oracle/whisperdump",
+      "sha256": "305b866fb421d96f7cbff3589c6a7b7b991d5ca00ead9496ae5c63025da5c412"
+    },
+    "rust": {
+      "path": "/paperclip/instances/default/projects/0193176d-e04d-47b1-8c88-954e486f91d4/87365b83-2dc2-4346-af62-47f94abb0d64/carbon-relay-rs/.paperclip-repositories/go-carbon-rs-16b49e492096/target/release/go-carbon-rs",
+      "version": "go-carbon-rs 0.1.0 (oracle: go-graphite/go-carbon v0.19.1)",
+      "sha256": "b2eadb7cc0cedc9638f039242653d340fa813ed850ac08f89c5995a117cf9f1f"
+    }
+  },
+  "scenarios": [
+    {
+      "name": "steady",
+      "description": "Fixed offered rate over TCP for a fixed window. Measures achieved throughput, CPU per line, peak RSS, and ClickHouse batch write latency.",
+      "params": {
+        "rate": 50000,
+        "duration": 15.0,
+        "lines": null,
+        "senders": 4
+      },
+      "config_summary": "rate=50000/s, duration=15.0s, senders=4, transport=tcp, schema=1s:4h",
+      "results": {
+        "go": {
+          "runs": [
+            {
+              "binary": "go",
+              "sent": 750000,
+              "stored": 750000,
+              "unique_stored": 750000,
+              "missing": 0,
+              "duplicates": 0,
+              "delivered_all": true,
+              "offered_lines_per_s": 50000,
+              "achieved_lines_per_s": 50064.940830152416,
+              "end_to_end_lines_per_s": 45922.95813291522,
+              "send_window_s": 14.981,
+              "drain_seconds": 1.351,
+              "wall_seconds": 16.332,
+              "cpu_seconds": 2.43,
+              "cpu_us_per_line": 3.24,
+              "cpu_percent_of_budget": 7.4,
+              "peak_rss_mb": 32.4,
+              "rss_end_mb": 32.4,
+              "capacity_exhausted": false,
+              "clickhouse_write_p50_ms": null,
+              "clickhouse_write_p95_ms": null,
+              "clickhouse_write_p99_ms": null,
+              "clickhouse_write_mean_ms": null,
+              "clickhouse_write_batches": null,
+              "clickhouse_write_source": null,
+              "run": 1
+            },
+            {
+              "binary": "go",
+              "sent": 750000,
+              "stored": 750000,
+              "unique_stored": 750000,
+              "missing": 0,
+              "duplicates": 0,
+              "delivered_all": true,
+              "offered_lines_per_s": 50000,
+              "achieved_lines_per_s": 50064.9919226727,
+              "end_to_end_lines_per_s": 45965.57837203897,
+              "send_window_s": 14.981,
+              "drain_seconds": 1.336,
+              "wall_seconds": 16.317,
+              "cpu_seconds": 2.44,
+              "cpu_us_per_line": 3.25,
+              "cpu_percent_of_budget": 7.5,
+              "peak_rss_mb": 32.6,
+              "rss_end_mb": 32.4,
+              "capacity_exhausted": false,
+              "clickhouse_write_p50_ms": null,
+              "clickhouse_write_p95_ms": null,
+              "clickhouse_write_p99_ms": null,
+              "clickhouse_write_mean_ms": null,
+              "clickhouse_write_batches": null,
+              "clickhouse_write_source": null,
+              "run": 2
+            },
+            {
+              "binary": "go",
+              "sent": 750000,
+              "stored": 750000,
+              "unique_stored": 750000,
+              "missing": 0,
+              "duplicates": 0,
+              "delivered_all": true,
+              "offered_lines_per_s": 50000,
+              "achieved_lines_per_s": 50064.52812022072,
+              "end_to_end_lines_per_s": 45992.02178740778,
+              "send_window_s": 14.981,
+              "drain_seconds": 1.327,
+              "wall_seconds": 16.307,
+              "cpu_seconds": 2.44,
+              "cpu_us_per_line": 3.25,
+              "cpu_percent_of_budget": 7.5,
+              "peak_rss_mb": 33.2,
+              "rss_end_mb": 32.6,
+              "capacity_exhausted": false,
+              "clickhouse_write_p50_ms": null,
+              "clickhouse_write_p95_ms": null,
+              "clickhouse_write_p99_ms": null,
+              "clickhouse_write_mean_ms": null,
+              "clickhouse_write_batches": null,
+              "clickhouse_write_source": null,
+              "run": 3
+            }
+          ],
+          "summary": {
+            "sent": {
+              "median": 750000,
+              "min": 750000,
+              "max": 750000
+            },
+            "stored": {
+              "median": 750000,
+              "min": 750000,
+              "max": 750000
+            },
+            "unique_stored": {
+              "median": 750000,
+              "min": 750000,
+              "max": 750000
+            },
+            "missing": {
+              "median": 0,
+              "min": 0,
+              "max": 0
+            },
+            "achieved_lines_per_s": {
+              "median": 50064.941,
+              "min": 50064.528,
+              "max": 50064.992
+            },
+            "end_to_end_lines_per_s": {
+              "median": 45965.578,
+              "min": 45922.958,
+              "max": 45992.022
+            },
+            "send_window_s": {
+              "median": 14.981,
+              "min": 14.981,
+              "max": 14.981
+            },
+            "drain_seconds": {
+              "median": 1.336,
+              "min": 1.327,
+              "max": 1.351
+            },
+            "wall_seconds": {
+              "median": 16.317,
+              "min": 16.307,
+              "max": 16.332
+            },
+            "cpu_seconds": {
+              "median": 2.44,
+              "min": 2.43,
+              "max": 2.44
+            },
+            "cpu_us_per_line": {
+              "median": 3.25,
+              "min": 3.24,
+              "max": 3.25
+            },
+            "cpu_percent_of_budget": {
+              "median": 7.5,
+              "min": 7.4,
+              "max": 7.5
+            },
+            "peak_rss_mb": {
+              "median": 32.6,
+              "min": 32.4,
+              "max": 33.2
+            },
+            "rss_end_mb": {
+              "median": 32.4,
+              "min": 32.4,
+              "max": 32.6
+            },
+            "delivered_all": true
+          }
+        },
+        "rust": {
+          "runs": [
+            {
+              "binary": "rust",
+              "sent": 750000,
+              "stored": 750000,
+              "unique_stored": 750000,
+              "missing": 0,
+              "duplicates": 0,
+              "delivered_all": true,
+              "accepted": 750000,
+              "rows_written": 750000,
+              "rejected": 0,
+              "write_errors": 0,
+              "offered_lines_per_s": 50000,
+              "achieved_lines_per_s": 50065.13095044912,
+              "end_to_end_lines_per_s": 49555.9184235123,
+              "send_window_s": 14.98,
+              "drain_seconds": 0.154,
+              "wall_seconds": 15.134,
+              "cpu_seconds": 0.66,
+              "cpu_us_per_line": 0.88,
+              "cpu_percent_of_budget": 2.2,
+              "peak_rss_mb": 7.3,
+              "rss_end_mb": 7.3,
+              "capacity_exhausted": false,
+              "clickhouse_write_batches": 248,
+              "clickhouse_write_source": "system.query_log",
+              "clickhouse_write_p50_ms": 59.0,
+              "clickhouse_write_p95_ms": 59.0,
+              "clickhouse_write_p99_ms": 60.0,
+              "clickhouse_write_mean_ms": 58.754,
+              "clickhouse_client_hist_p50_ms": 75.0,
+              "clickhouse_client_hist_p95_ms": 97.5,
+              "run": 1
+            },
+            {
+              "binary": "rust",
+              "sent": 750000,
+              "stored": 750000,
+              "unique_stored": 750000,
+              "missing": 0,
+              "duplicates": 0,
+              "delivered_all": true,
+              "accepted": 750000,
+              "rows_written": 750000,
+              "rejected": 0,
+              "write_errors": 0,
+              "offered_lines_per_s": 50000,
+              "achieved_lines_per_s": 50064.79683725826,
+              "end_to_end_lines_per_s": 49571.064523208894,
+              "send_window_s": 14.981,
+              "drain_seconds": 0.149,
+              "wall_seconds": 15.13,
+              "cpu_seconds": 0.66,
+              "cpu_us_per_line": 0.88,
+              "cpu_percent_of_budget": 2.2,
+              "peak_rss_mb": 7.1,
+              "rss_end_mb": 7.1,
+              "capacity_exhausted": false,
+              "clickhouse_write_batches": 248,
+              "clickhouse_write_source": "system.query_log",
+              "clickhouse_write_p50_ms": 59.0,
+              "clickhouse_write_p95_ms": 59.0,
+              "clickhouse_write_p99_ms": 60.0,
+              "clickhouse_write_mean_ms": 58.694,
+              "clickhouse_client_hist_p50_ms": 75.0,
+              "clickhouse_client_hist_p95_ms": 97.5,
+              "run": 2
+            },
+            {
+              "binary": "rust",
+              "sent": 750000,
+              "stored": 750000,
+              "unique_stored": 750000,
+              "missing": 0,
+              "duplicates": 0,
+              "delivered_all": true,
+              "accepted": 750000,
+              "rows_written": 750000,
+              "rejected": 0,
+              "write_errors": 0,
+              "offered_lines_per_s": 50000,
+              "achieved_lines_per_s": 50064.91550451587,
+              "end_to_end_lines_per_s": 49551.59660517592,
+              "send_window_s": 14.981,
+              "drain_seconds": 0.155,
+              "wall_seconds": 15.136,
+              "cpu_seconds": 0.63,
+              "cpu_us_per_line": 0.84,
+              "cpu_percent_of_budget": 2.1,
+              "peak_rss_mb": 7.2,
+              "rss_end_mb": 7.2,
+              "capacity_exhausted": false,
+              "clickhouse_write_batches": 248,
+              "clickhouse_write_source": "system.query_log",
+              "clickhouse_write_p50_ms": 59.0,
+              "clickhouse_write_p95_ms": 59.0,
+              "clickhouse_write_p99_ms": 60.0,
+              "clickhouse_write_mean_ms": 58.79,
+              "clickhouse_client_hist_p50_ms": 75.0,
+              "clickhouse_client_hist_p95_ms": 97.5,
+              "run": 3
+            }
+          ],
+          "summary": {
+            "sent": {
+              "median": 750000,
+              "min": 750000,
+              "max": 750000
+            },
+            "stored": {
+              "median": 750000,
+              "min": 750000,
+              "max": 750000
+            },
+            "unique_stored": {
+              "median": 750000,
+              "min": 750000,
+              "max": 750000
+            },
+            "missing": {
+              "median": 0,
+              "min": 0,
+              "max": 0
+            },
+            "achieved_lines_per_s": {
+              "median": 50064.916,
+              "min": 50064.797,
+              "max": 50065.131
+            },
+            "end_to_end_lines_per_s": {
+              "median": 49555.918,
+              "min": 49551.597,
+              "max": 49571.065
+            },
+            "send_window_s": {
+              "median": 14.981,
+              "min": 14.98,
+              "max": 14.981
+            },
+            "drain_seconds": {
+              "median": 0.154,
+              "min": 0.149,
+              "max": 0.155
+            },
+            "wall_seconds": {
+              "median": 15.134,
+              "min": 15.13,
+              "max": 15.136
+            },
+            "cpu_seconds": {
+              "median": 0.66,
+              "min": 0.63,
+              "max": 0.66
+            },
+            "cpu_us_per_line": {
+              "median": 0.88,
+              "min": 0.84,
+              "max": 0.88
+            },
+            "cpu_percent_of_budget": {
+              "median": 2.2,
+              "min": 2.1,
+              "max": 2.2
+            },
+            "peak_rss_mb": {
+              "median": 7.2,
+              "min": 7.1,
+              "max": 7.3
+            },
+            "rss_end_mb": {
+              "median": 7.2,
+              "min": 7.1,
+              "max": 7.3
+            },
+            "clickhouse_write_p50_ms": {
+              "median": 59.0,
+              "min": 59.0,
+              "max": 59.0
+            },
+            "clickhouse_write_p95_ms": {
+              "median": 59.0,
+              "min": 59.0,
+              "max": 59.0
+            },
+            "clickhouse_write_p99_ms": {
+              "median": 60.0,
+              "min": 60.0,
+              "max": 60.0
+            },
+            "clickhouse_write_mean_ms": {
+              "median": 58.754,
+              "min": 58.694,
+              "max": 58.79
+            },
+            "clickhouse_write_batches": {
+              "median": 248,
+              "min": 248,
+              "max": 248
+            },
+            "delivered_all": true
+          }
+        }
+      },
+      "comparison": {
+        "achieved_lines_per_s": {
+          "rust_minus_go": -0.025,
+          "rust_vs_go_percent": -0.0,
+          "lower_is_better": false
+        },
+        "end_to_end_lines_per_s": {
+          "rust_minus_go": 3590.34,
+          "rust_vs_go_percent": 7.8,
+          "lower_is_better": false
+        },
+        "cpu_us_per_line": {
+          "rust_minus_go": -2.37,
+          "rust_vs_go_percent": -72.9,
+          "lower_is_better": true
+        },
+        "peak_rss_mb": {
+          "rust_minus_go": -25.4,
+          "rust_vs_go_percent": -77.9,
+          "lower_is_better": true
+        }
+      }
+    },
+    {
+      "name": "throughput",
+      "description": "Closed-loop TCP load of 1,000,000 unique lines sent as fast as the server accepts them, then drained. Measures send rate, end-to-end stored lines/s (including drain), CPU per line, peak RSS, and ClickHouse batch write latency.",
+      "params": {
+        "rate": null,
+        "duration": null,
+        "lines": 1000000,
+        "senders": 4
+      },
+      "config_summary": "closed-loop, lines=1,000,000, senders=4, transport=tcp, schema=1s:4h",
+      "results": {
+        "go": {
+          "runs": [
+            {
+              "binary": "go",
+              "sent": 1000000,
+              "stored": 1000000,
+              "unique_stored": 1000000,
+              "missing": 0,
+              "duplicates": 0,
+              "delivered_all": true,
+              "offered_lines_per_s": null,
+              "achieved_lines_per_s": 3405269.3880494754,
+              "end_to_end_lines_per_s": 511828.6623653531,
+              "send_window_s": 0.294,
+              "drain_seconds": 1.66,
+              "wall_seconds": 1.954,
+              "cpu_seconds": 0.79,
+              "cpu_us_per_line": 0.79,
+              "cpu_percent_of_budget": 20.2,
+              "peak_rss_mb": 52.4,
+              "rss_end_mb": 41.8,
+              "capacity_exhausted": false,
+              "clickhouse_write_p50_ms": null,
+              "clickhouse_write_p95_ms": null,
+              "clickhouse_write_p99_ms": null,
+              "clickhouse_write_mean_ms": null,
+              "clickhouse_write_batches": null,
+              "clickhouse_write_source": null,
+              "run": 1
+            },
+            {
+              "binary": "go",
+              "sent": 1000000,
+              "stored": 1000000,
+              "unique_stored": 1000000,
+              "missing": 0,
+              "duplicates": 0,
+              "delivered_all": true,
+              "offered_lines_per_s": null,
+              "achieved_lines_per_s": 2703752.3505398147,
+              "end_to_end_lines_per_s": 467175.93914508965,
+              "send_window_s": 0.37,
+              "drain_seconds": 1.771,
+              "wall_seconds": 2.141,
+              "cpu_seconds": 0.81,
+              "cpu_us_per_line": 0.81,
+              "cpu_percent_of_budget": 18.9,
+              "peak_rss_mb": 57.3,
+              "rss_end_mb": 36.9,
+              "capacity_exhausted": false,
+              "clickhouse_write_p50_ms": null,
+              "clickhouse_write_p95_ms": null,
+              "clickhouse_write_p99_ms": null,
+              "clickhouse_write_mean_ms": null,
+              "clickhouse_write_batches": null,
+              "clickhouse_write_source": null,
+              "run": 2
+            },
+            {
+              "binary": "go",
+              "sent": 1000000,
+              "stored": 1000000,
+              "unique_stored": 1000000,
+              "missing": 0,
+              "duplicates": 0,
+              "delivered_all": true,
+              "offered_lines_per_s": null,
+              "achieved_lines_per_s": 2563630.3696755962,
+              "end_to_end_lines_per_s": 500971.3880301958,
+              "send_window_s": 0.39,
+              "drain_seconds": 1.606,
+              "wall_seconds": 1.996,
+              "cpu_seconds": 0.85,
+              "cpu_us_per_line": 0.85,
+              "cpu_percent_of_budget": 21.3,
+              "peak_rss_mb": 52.3,
+              "rss_end_mb": 43.2,
+              "capacity_exhausted": false,
+              "clickhouse_write_p50_ms": null,
+              "clickhouse_write_p95_ms": null,
+              "clickhouse_write_p99_ms": null,
+              "clickhouse_write_mean_ms": null,
+              "clickhouse_write_batches": null,
+              "clickhouse_write_source": null,
+              "run": 3
+            }
+          ],
+          "summary": {
+            "sent": {
+              "median": 1000000,
+              "min": 1000000,
+              "max": 1000000
+            },
+            "stored": {
+              "median": 1000000,
+              "min": 1000000,
+              "max": 1000000
+            },
+            "unique_stored": {
+              "median": 1000000,
+              "min": 1000000,
+              "max": 1000000
+            },
+            "missing": {
+              "median": 0,
+              "min": 0,
+              "max": 0
+            },
+            "achieved_lines_per_s": {
+              "median": 2703752.351,
+              "min": 2563630.37,
+              "max": 3405269.388
+            },
+            "end_to_end_lines_per_s": {
+              "median": 500971.388,
+              "min": 467175.939,
+              "max": 511828.662
+            },
+            "send_window_s": {
+              "median": 0.37,
+              "min": 0.294,
+              "max": 0.39
+            },
+            "drain_seconds": {
+              "median": 1.66,
+              "min": 1.606,
+              "max": 1.771
+            },
+            "wall_seconds": {
+              "median": 1.996,
+              "min": 1.954,
+              "max": 2.141
+            },
+            "cpu_seconds": {
+              "median": 0.81,
+              "min": 0.79,
+              "max": 0.85
+            },
+            "cpu_us_per_line": {
+              "median": 0.81,
+              "min": 0.79,
+              "max": 0.85
+            },
+            "cpu_percent_of_budget": {
+              "median": 20.2,
+              "min": 18.9,
+              "max": 21.3
+            },
+            "peak_rss_mb": {
+              "median": 52.4,
+              "min": 52.3,
+              "max": 57.3
+            },
+            "rss_end_mb": {
+              "median": 41.8,
+              "min": 36.9,
+              "max": 43.2
+            },
+            "delivered_all": true
+          }
+        },
+        "rust": {
+          "runs": [
+            {
+              "binary": "rust",
+              "sent": 1000000,
+              "stored": 1000000,
+              "unique_stored": 1000000,
+              "missing": 0,
+              "duplicates": 0,
+              "delivered_all": true,
+              "accepted": 1000000,
+              "rows_written": 1000000,
+              "rejected": 0,
+              "write_errors": 0,
+              "offered_lines_per_s": null,
+              "achieved_lines_per_s": 5664352.2161244815,
+              "end_to_end_lines_per_s": 127203.92114532471,
+              "send_window_s": 0.177,
+              "drain_seconds": 7.685,
+              "wall_seconds": 7.861,
+              "cpu_seconds": 0.58,
+              "cpu_us_per_line": 0.58,
+              "cpu_percent_of_budget": 3.7,
+              "peak_rss_mb": 23.8,
+              "rss_end_mb": 7.5,
+              "capacity_exhausted": false,
+              "clickhouse_write_batches": 127,
+              "clickhouse_write_source": "system.query_log",
+              "clickhouse_write_p50_ms": 58.0,
+              "clickhouse_write_p95_ms": 59.0,
+              "clickhouse_write_p99_ms": 63.0,
+              "clickhouse_write_mean_ms": 58.299,
+              "clickhouse_client_hist_p50_ms": 75.0,
+              "clickhouse_client_hist_p95_ms": 97.5,
+              "run": 1
+            },
+            {
+              "binary": "rust",
+              "sent": 1000000,
+              "stored": 1000000,
+              "unique_stored": 1000000,
+              "missing": 0,
+              "duplicates": 0,
+              "delivered_all": true,
+              "accepted": 1000000,
+              "rows_written": 1000000,
+              "rejected": 0,
+              "write_errors": 0,
+              "offered_lines_per_s": null,
+              "achieved_lines_per_s": 6441665.724474486,
+              "end_to_end_lines_per_s": 127506.2159110976,
+              "send_window_s": 0.155,
+              "drain_seconds": 7.688,
+              "wall_seconds": 7.843,
+              "cpu_seconds": 0.57,
+              "cpu_us_per_line": 0.57,
+              "cpu_percent_of_budget": 3.6,
+              "peak_rss_mb": 23.3,
+              "rss_end_mb": 6.8,
+              "capacity_exhausted": false,
+              "clickhouse_write_batches": 127,
+              "clickhouse_write_source": "system.query_log",
+              "clickhouse_write_p50_ms": 58.0,
+              "clickhouse_write_p95_ms": 59.0,
+              "clickhouse_write_p99_ms": 61.0,
+              "clickhouse_write_mean_ms": 58.024,
+              "clickhouse_client_hist_p50_ms": 75.0,
+              "clickhouse_client_hist_p95_ms": 97.5,
+              "run": 2
+            },
+            {
+              "binary": "rust",
+              "sent": 1000000,
+              "stored": 1000000,
+              "unique_stored": 1000000,
+              "missing": 0,
+              "duplicates": 0,
+              "delivered_all": true,
+              "accepted": 1000000,
+              "rows_written": 1000000,
+              "rejected": 0,
+              "write_errors": 0,
+              "offered_lines_per_s": null,
+              "achieved_lines_per_s": 5942925.015817642,
+              "end_to_end_lines_per_s": 127759.44475458395,
+              "send_window_s": 0.168,
+              "drain_seconds": 7.659,
+              "wall_seconds": 7.827,
+              "cpu_seconds": 0.55,
+              "cpu_us_per_line": 0.55,
+              "cpu_percent_of_budget": 3.5,
+              "peak_rss_mb": 23.2,
+              "rss_end_mb": 7.6,
+              "capacity_exhausted": false,
+              "clickhouse_write_batches": 128,
+              "clickhouse_write_source": "system.query_log",
+              "clickhouse_write_p50_ms": 58.0,
+              "clickhouse_write_p95_ms": 59.0,
+              "clickhouse_write_p99_ms": 61.0,
+              "clickhouse_write_mean_ms": 57.984,
+              "clickhouse_client_hist_p50_ms": 74.803,
+              "clickhouse_client_hist_p95_ms": 97.48,
+              "run": 3
+            }
+          ],
+          "summary": {
+            "sent": {
+              "median": 1000000,
+              "min": 1000000,
+              "max": 1000000
+            },
+            "stored": {
+              "median": 1000000,
+              "min": 1000000,
+              "max": 1000000
+            },
+            "unique_stored": {
+              "median": 1000000,
+              "min": 1000000,
+              "max": 1000000
+            },
+            "missing": {
+              "median": 0,
+              "min": 0,
+              "max": 0
+            },
+            "achieved_lines_per_s": {
+              "median": 5942925.016,
+              "min": 5664352.216,
+              "max": 6441665.724
+            },
+            "end_to_end_lines_per_s": {
+              "median": 127506.216,
+              "min": 127203.921,
+              "max": 127759.445
+            },
+            "send_window_s": {
+              "median": 0.168,
+              "min": 0.155,
+              "max": 0.177
+            },
+            "drain_seconds": {
+              "median": 7.685,
+              "min": 7.659,
+              "max": 7.688
+            },
+            "wall_seconds": {
+              "median": 7.843,
+              "min": 7.827,
+              "max": 7.861
+            },
+            "cpu_seconds": {
+              "median": 0.57,
+              "min": 0.55,
+              "max": 0.58
+            },
+            "cpu_us_per_line": {
+              "median": 0.57,
+              "min": 0.55,
+              "max": 0.58
+            },
+            "cpu_percent_of_budget": {
+              "median": 3.6,
+              "min": 3.5,
+              "max": 3.7
+            },
+            "peak_rss_mb": {
+              "median": 23.3,
+              "min": 23.2,
+              "max": 23.8
+            },
+            "rss_end_mb": {
+              "median": 7.5,
+              "min": 6.8,
+              "max": 7.6
+            },
+            "clickhouse_write_p50_ms": {
+              "median": 58.0,
+              "min": 58.0,
+              "max": 58.0
+            },
+            "clickhouse_write_p95_ms": {
+              "median": 59.0,
+              "min": 59.0,
+              "max": 59.0
+            },
+            "clickhouse_write_p99_ms": {
+              "median": 61.0,
+              "min": 61.0,
+              "max": 63.0
+            },
+            "clickhouse_write_mean_ms": {
+              "median": 58.024,
+              "min": 57.984,
+              "max": 58.299
+            },
+            "clickhouse_write_batches": {
+              "median": 127,
+              "min": 127,
+              "max": 128
+            },
+            "delivered_all": true
+          }
+        }
+      },
+      "comparison": {
+        "achieved_lines_per_s": {
+          "rust_minus_go": 3239172.665,
+          "rust_vs_go_percent": 119.8,
+          "lower_is_better": false
+        },
+        "end_to_end_lines_per_s": {
+          "rust_minus_go": -373465.172,
+          "rust_vs_go_percent": -74.5,
+          "lower_is_better": false
+        },
+        "cpu_us_per_line": {
+          "rust_minus_go": -0.24,
+          "rust_vs_go_percent": -29.6,
+          "lower_is_better": true
+        },
+        "peak_rss_mb": {
+          "rust_minus_go": -29.1,
+          "rust_vs_go_percent": -55.5,
+          "lower_is_better": true
+        }
+      }
+    }
+  ],
+  "gate": {
+    "enabled": false,
+    "baseline": null,
+    "tolerances": {
+      "throughput_drop_pct": 35.0,
+      "cpu_us_per_line_increase_pct": 50.0,
+      "peak_rss_increase_pct": 80.0,
+      "clickhouse_write_p95_increase_pct": 150.0
+    },
+    "regressions": []
+  }
+}

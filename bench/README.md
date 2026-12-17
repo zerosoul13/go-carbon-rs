@@ -154,8 +154,17 @@ ClickHouse version recorded in the report. Do not tighten or loosen
 
 ## Published run
 
-See the benchmark section of the repository [README](../README.md) and
-`bench/results/latest.md` / `soak-latest.md` for the numbers, methodology and
-pinned environment. Published numbers are evidence for the recorded host
-(shared sandbox VM, load average included in every report), not a production
-SLA.
+Reference measurements were captured on 2026-12-17 from commit
+`8b3ca3d1a669c2052ea9077e571f123b859cd1e5` on an AMD Ryzen 7 5700G host
+(16 CPUs, kernel 6.18.58.1-microsoft-standard-WSL2, shared sandbox VM) with
+ClickHouse `26.3.78.119` and the pinned go-carbon v0.19.1 oracle.
+`bench/results/baseline.json` is a copy of the 3-repeat 2-scenario run in
+`bench/results/latest.json`; `bench/results/soak-latest.json` holds the 180 s
+soak. See the benchmark section of the repository [README](../README.md) and
+`latest.md` / `soak-latest.md` for numbers and methodology.
+
+The CI and weekly workflows are configured to run the same scripts on
+GitHub-hosted runners with the stack-pinned ClickHouse service image; hosted
+runs are expected to differ in absolute numbers from the pinned sandbox host
+(load average and hardware are recorded in every report). Published numbers
+are evidence for the recorded environment, not a production SLA.

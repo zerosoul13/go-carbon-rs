@@ -102,6 +102,66 @@ Summary: 16 passed, 0 failed, 0 errored, 0 skipped (16 total)
 
 The report is committed at `reports/local/go-carbon-rs.json` in `graphite-rs-stack` (stack commit `70a3961`). The pinned reference run against go-carbon v0.19.1 + Graphite-web + Whisper is committed at `reports/local/reference-graphite-web.json` (15 passed, 0 failed, 1 skipped — `clickhouse-stored-values` is not applicable to Whisper).
 
+## Benchmark and soak
+
+Repeatable Go-vs-Rust ingest benchmarks, a retention/restart soak, and CI/
+scheduled regression gates live in [`bench/`](bench/README.md). See
+[`bench/README.md`](bench/README.md) for methodology, pinning, budgets and
+caveats.
+
+```bash
+scripts/build-oracle.sh
+cargo build --release --locked --bin go-carbon-rs
+python3 bench/loadtest.py --runs 3 --clickhouse-url http://127.0.0.1:8123
+python3 bench/soak.py --duration 180 --clickhouse-url http://127.0.0.1:8123
+python3 bench/bench.py --clickhouse-url http://127.0.0.1:8123   # short CI gate
+```
+
+Published run (2026-12-17, commit `8b3ca3d`, AMD Ryzen 7 5700G, 16 CPUs,
+kernel 6.18.58.1-microsoft-standard-WSL2, shared sandbox VM; ClickHouse
+26.3.78.119 with its default `async_insert=1`; 3 alternating repeats pinned to
+2 CPUs; deterministic `1s:4h` payload with full storage-delivery verification).
+Values are medians; full methodology and min–max ranges are in
+[`bench/results/latest.md`](bench/results/latest.md) and
+[`bench/results/soak-latest.md`](bench/results/soak-latest.md).
+
+| Scenario | Metric | Go oracle (Whisper) | Rust subject (ClickHouse) |
+| --- | --- | --- | --- |
+| steady (50k lines/s × 15s) | CPU µs/line | 3.25 | 0.88 (-72.9%) |
+| | Peak RSS | 32.6 MB | 7.2 MB |
+| | End-to-end stored lines/s | 45,966 | 49,556 |
+| | ClickHouse write p50/p95 | n/a (Whisper) | 59 / 59 ms |
+| throughput (1M lines closed-loop) | Send burst lines/s | 2,703,752 | 5,942,925 |
+| | CPU µs/line | 0.81 | 0.57 (-29.6%) |
+| | Peak RSS | 52.4 MB | 23.3 MB |
+| | End-to-end stored lines/s | 500,971 | 127,506 |
+| | ClickHouse write p50/p95 | n/a (Whisper) | 58 / 59 ms |
+
+**Sink boundary:** the oracle persists to Whisper; the subject persists to
+ClickHouse. CPU and peak RSS are ingest-process metrics and ClickHouse write
+latency is subject-only; it is not a Go-vs-Rust latency comparison. On this
+pinned ClickHouse image, `async_insert=1` with a 50 ms minimum busy timeout
+accounts for the ~59 ms per-batch insert latency and limits the subject's
+end-to-end burst throughput to ~127k lines/s (about 128 batches of 5,000 rows
+× ~58 ms); the subject's accepted burst rate and CPU per line remain lower
+cost than the oracle. No drop-in or performance claim beyond this measured
+environment and configuration is made; the port remains **Partial — Tested
+(proof pending)**.
+
+Soak (180 s at 10k lines/s = 1.8M lines, then 10 s / 100k post-restart):
+**PASS** — 1,900,002 unique rows stored (all sent lines plus in-retention
+probes), zero write errors, zero rejections except the two expected stale
+retention probes, graceful restart exit 0 with row count unchanged, peak RSS
+6.1 MB and RSS growth 0.6 MB. Assertions are in
+[`bench/results/soak-latest.md`](bench/results/soak-latest.md).
+
+Gates: `.github/workflows/ci.yml` runs the short Go-vs-Rust `bench/bench.py`
+gate on PRs/pushes; `.github/workflows/bench.yml` runs weekly (and on
+`workflow_dispatch`) the full benchmark against `bench/results/baseline.json`
+with `--gate` plus the soak, publishing reports to the job summary and
+artifacts. Budgets and regression tolerances are in
+[`bench/budgets.json`](bench/budgets.json).
+
 ## Configuration compatibility
 
 Existing go-carbon TOML sections are parsed with `deny_unknown_fields` and kebab-case keys. The documented ClickHouse mapping is the `[clickhouse]` section (or `GO_CARBON_CLICKHOUSE_*` / `CLICKHOUSE_*` environment overrides); everything else keeps the classic go-carbon shape.
@@ -182,3 +242,4 @@ cd proofs/lean && lake build
 - Stack wiring (`compose.yaml`, `docker/go-carbon-rs.Dockerfile`, `deploy/go-carbon/`) is wired in `graphite-rs-stack` and validated by static checks plus the `rust-compose` CI job; the sandbox used for this slice had no Docker/Podman runtime, so local evidence used native processes. Container build/run remains a CI obligation.
 - Prometheus metric names are the shared Brownfield contract (`brownfield_ingest_*`), not upstream go-carbon metric-name parity.
 - Implementation refinement is not Lean-proved; see above.
+- Performance numbers are measured on a shared sandbox VM with native processes and the oracle writing Whisper vs the subject writing ClickHouse; `bench/README.md` records the sink boundary and ClickHouse `async_insert` caveat. The CI and weekly GitHub Actions workflows are configured but were not executed from this sandbox, so hosted-run calibration remains pending.

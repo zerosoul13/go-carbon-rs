@@ -4,8 +4,9 @@
     "note": "Thresholds are derived from the published baseline in bench/results/baseline.json; see bench/README.md.",
     "oracle": "go-graphite/go-carbon v0.19.1 (9a857e8fb988b2ca75d15669d789f617ab014328)",
     "clickhouse": "26.3.78.119",
-    "generated_at": null,
-    "commit": null
+    "generated_at": "2026-12-17T22:05:04+00:00",
+    "commit": "8b3ca3d1a669c2052ea9077e571f123b859cd1e5",
+    "hardware": "AMD Ryzen 7 5700G with Radeon Graphics, 16 CPUs, kernel 6.18.58.1-microsoft-standard-WSL2 (shared sandbox VM)"
   },
   "ci_gate": {
     "lines": 200000,
