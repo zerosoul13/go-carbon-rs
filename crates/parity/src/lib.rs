@@ -551,6 +551,8 @@ impl PairEnv {
             ports.subject_pickle,
             &config.clickhouse_url,
             &db,
+            config.clickhouse_user.as_deref(),
+            config.clickhouse_password.as_deref(),
         );
         fs::write(&oracle_conf, oracle_conf_text)
             .map_err(|error| format!("cannot write oracle config: {error}"))?;
@@ -942,7 +944,16 @@ fn subject_config(
     pickle_port: u16,
     clickhouse_url: &str,
     database: &str,
+    clickhouse_user: Option<&str>,
+    clickhouse_password: Option<&str>,
 ) -> String {
+    let mut auth = String::new();
+    if let Some(user) = clickhouse_user {
+        auth.push_str(&format!("user = \"{}\"\n", toml_escape(user)));
+    }
+    if let Some(password) = clickhouse_password {
+        auth.push_str(&format!("password = \"{}\"\n", toml_escape(password)));
+    }
     format!(
         r#"[common]
 user = ""
@@ -1017,7 +1028,7 @@ encoding = "console"
 url = "{clickhouse_url}"
 database = "{database}"
 table = "metrics"
-batch-size = 1000
+{auth}batch-size = 1000
 flush-interval = "100ms"
 timeout = "5s"
 connect-retries = 10
@@ -1029,6 +1040,7 @@ auto-migrate = true
         schema_path = path_string(schema_path),
         tags_dir = path_string(tags_dir),
         clickhouse_url = toml_escape(clickhouse_url),
+        auth = auth,
     )
 }
 
