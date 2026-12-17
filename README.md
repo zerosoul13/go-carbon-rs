@@ -1,22 +1,22 @@
 # go-carbon-rs
 
-A Rust port of the [go-carbon](https://github.com/go-graphite/go-carbon) ingestion slice with ClickHouse as the storage backend. It accepts the classic go-carbon TOML configuration and the same Carbon plaintext and pickle inputs, enforces the configured Graphite retention/future policy, and writes raw rows to ClickHouse (`ReplacingMergeTree(received_at)`, `FINAL` last-write-wins).
+> **Status: `Partial slice`** — Oracle: `go-carbon` v`0.19.1` (`9a857e8fb988b2ca75d15669d789f617ab014328`). Proof last verified `2026-12-17`. Black-box parity and golden-signal conformance pass for the ingestion slice; Lean proofs cover the contract model only, so implementation refinement is unproven and no capability is Proven drop-in.
 
-**Status: Partial — Tested (proof pending); not a proven drop-in replacement.** The in-contract Black-box parity and golden-signal conformance results below pass for the ingestion slice, and the Stack repository's Lean 4 proofs check the contract model. What is **not** proved is implementation refinement (that this Rust code refines the Lean model); the Lean proofs explicitly exclude that. Do not call this port a drop-in replacement until those proofs exist.
+A Rust port of the [go-carbon](https://github.com/go-graphite/go-carbon) ingestion slice with ClickHouse as the storage backend. It accepts the classic go-carbon TOML configuration and the same Carbon plaintext and pickle inputs, enforces the configured Graphite retention/future policy, and writes raw rows to ClickHouse (`ReplacingMergeTree(received_at)`, `FINAL` last-write-wins). The in-contract Black-box parity and golden-signal conformance results below pass for the ingestion slice, and the Stack repository's Lean 4 proofs check the contract model. What is **not** proved is implementation refinement (that this Rust code refines the Lean model); the Lean proofs explicitly exclude that. Not yet run against real production traffic.
 
 ### Proof status vocabulary
 
-Shared across the Brownfield component READMEs (README Proof Wall, BRO-10):
+Shared across the Brownfield component READMEs (README Proof Wall standard, BRO-10):
 
 | Status | Meaning |
 | --- | --- |
-| **Proven drop-in** | Pinned-oracle parity/conformance evidence **and** a Lean 4 implementation-refinement proof linking the Rust code to the contract model. |
-| **Tested (proof pending)** | Behaviour matches the pinned oracle under recorded parity/conformance or focused tests; the Lean implementation-refinement proof is not yet written. Model-level theorems, where cited, cover the Lean model only. |
-| **Partial** | Some cases are tested, with named gaps or limits in the row. |
-| **Gap** | Required or claimed behaviour is missing or not verified. |
-| **Out of scope** | Explicitly excluded from the drop-in claim or owned by another component. |
+| **Proven drop-in** | Behaves as the pinned oracle does, backed by parity/conformance evidence **and** a Lean 4 implementation-refinement proof linking the Rust code to the contract model. |
+| **Tested (proof pending)** | Parity/conformance evidence shows behaviour matches the pinned oracle; the Lean implementation-refinement proof is absent or partial. Model-only Lean is noted "model scope only". |
+| **Partial** | Only part of the capability is implemented or matches, or evidence covers only a subset; open, tracked for closure. |
+| **Gap** | In-contract capability that is missing or mismatched; open, tracked for closure. |
+| **Out of scope** | Deliberately excluded from the drop-in claim, documented in an ADR or the drop-in contract §2. |
 
-No row in this repository is currently **Proven drop-in** (BRO-3 already self-labels as partial/unproven; verified 2026-12-17 for BRO-14).
+No row in this repository is currently **Proven drop-in** (verified 2026-12-17 for BRO-14).
 
 - Oracle pin: `go-graphite/go-carbon` **v0.19.1** (`9a857e8fb988b2ca75d15669d789f617ab014328`)
 - Contract: [Drop-in compatibility contract v0.1.0](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md) (approved on BRO-1)
@@ -144,23 +144,24 @@ CREATE TABLE IF NOT EXISTS graphite.metrics (
 
 Statuses use the shared vocabulary above. Model-level Lean proofs are cited as evidence
 but never satisfy **Proven drop-in** without an implementation-refinement proof; none
-exists yet.
+exists yet, so tests are **Tested (proof pending)** and every Lean citation is marked
+"model scope only".
 
-| Clause | Status | Evidence / note |
-| --- | --- | --- |
-| `DROP-ING-01` plaintext records | **Tested (proof pending)** — in-contract slice passes | `plaintext-gauge` conformance + parity `tcp_plaintext_values` |
-| `DROP-ING-02` malformed isolation | **Tested (proof pending)** — in-contract slice passes | `malformed-lines` + parity `invalid_inputs_and_retention_drops` |
-| `DROP-ING-03` pickle protocol 2 | **Tested (proof pending)** — in-contract slice passes | `pickle-ingest` + parity protocols 0–5 (0–5 broader than contract minimum) |
-| `DROP-TIME-01` out-of-order / duplicates | **Tested (proof pending)** — in-contract slice passes | `timestamp-duplicates` + parity `tcp_alignment_and_duplicates` |
-| `DROP-TIME-02` retention | **Tested (proof pending)** — in-contract slice passes | `out-of-retention` + parity retention drops; effective policy enforced at ingest |
-| `DROP-TIME-03` future clipping | **Tested (proof pending)** — render clip checked | `future-clipped`; ingest stores within-retention future points like the oracle, and the stack render query clips `timestamp <= now()` |
-| `DROP-TAG-01`, `DROP-TAG-02` tags / `seriesByTag` | **Tested (proof pending)** — combined stack passes (ingest split) | Ingest normalization (`tags_normalization` parity) is in this repo; `seriesByTag` is the Graphite query API in `graphite-api-rs`; combined `tags-normalization` conformance passes |
-| `DROP-API-*`, `DROP-VAL-01`, `DROP-FN-01..07` | **Out of scope** — query API in another component | Served by `graphite-api-rs` (BRO-4); verified end-to-end through the stack target (all applicable signals pass) |
-| `DROP-STO-01` raw rows / duplicate collapse | **Tested (proof pending)** — in-contract slice passes | `clickhouse-stored-values` |
-| `DROP-STO-02` effective retention | **Tested (proof pending)** — in-contract slice passes | Ingest retention check (`schemas.rs` / `pipeline.rs`); `out-of-retention` |
-| `DROP-CFG-01` reference config accepted | **Tested (proof pending)** — passes | `config-valid`; `[carbonserver]` accepted but not served (documented deviation) |
-| `DROP-CFG-02` unsupported write strategy rejected | **Tested (proof pending)** — passes | `config-invalid`; diagnostic contains `write-strategy` and `support only` |
-| Prometheus `/metrics` contract | **Out of scope** — additive monitoring contract, not a drop-in clause | Smoke checked: `scripts/metric_smoke.py` + `metrics.rs` unit tests; `brownfield_ingest_*` names/labels/shared buckets |
+| Capability | Oracle (pinned version) | Rust | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| Ingest plaintext records (`DROP-ING-01`) | Yes | Implemented (TCP/UDP plaintext) | Model scope only: [`ContractProofs/Model.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Model.lean) models `DROP-ING-01`; conformance signal [`plaintext-gauge`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/plaintext-gauge); parity `tcp_plaintext_values` in [`reports/parity-report.json`](reports/parity-report.json) | **Tested (proof pending)** |
+| Malformed-line isolation (`DROP-ING-02`) | Yes | Implemented | Model scope only: [`ContractProofs/Model.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Model.lean) models `DROP-ING-02`; conformance [`malformed-lines`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/malformed-lines); parity `invalid_inputs_and_retention_drops` in [`reports/parity-report.json`](reports/parity-report.json) | **Tested (proof pending)** |
+| Pickle protocol 2 ingest (`DROP-ING-03`) | Yes | Implemented; protocols 0–5 supported | Conformance [`pickle-ingest`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/pickle-ingest); parity protocols 0–5 in [`reports/parity-report.json`](reports/parity-report.json); no Lean model for pickle decoding yet | **Tested (proof pending)** |
+| Out-of-order / duplicate handling (`DROP-TIME-01`) | Yes | Implemented | Model scope only: [`ContractProofs/Model.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Model.lean) models `DROP-TIME-01`; conformance [`timestamp-duplicates`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/timestamp-duplicates); parity `tcp_alignment_and_duplicates` in [`reports/parity-report.json`](reports/parity-report.json) | **Tested (proof pending)** |
+| Retention policy (`DROP-TIME-02`) | Yes | Enforced at ingest from `storage-schemas.conf` | Model scope only: [`ContractProofs/Model.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Model.lean) models `DROP-TIME-02`; conformance [`out-of-retention`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/out-of-retention); parity retention drops in [`reports/parity-report.json`](reports/parity-report.json) | **Tested (proof pending)** |
+| Future clipping (`DROP-TIME-03`) | Yes | Ingest stores within-retention future points like the oracle; stack render query clips `timestamp <= now()` | Model scope only: [`ContractProofs/Model.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Model.lean) models `DROP-TIME-03`; conformance [`future-clipped`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/future-clipped); render clip in `graphite-api-rs` | **Tested (proof pending)** |
+| Tags normalization and `seriesByTag` (`DROP-TAG-01`, `DROP-TAG-02`) | Yes | Ingest normalization implemented here; `seriesByTag` served by `graphite-api-rs` | Model scope only: [`ContractProofs/Model.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Model.lean) models both clauses; parity `tags_normalization` in [`reports/parity-report.json`](reports/parity-report.json); combined conformance [`tags-normalization`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/tags-normalization) | **Tested (proof pending)** |
+| Graphite query API (`DROP-API-*`, `DROP-VAL-01`, `DROP-FN-01..07`) | Yes (Graphite-web / graphite-api oracle) | Not served by this binary; provided by `graphite-api-rs` | Owned by another component — see [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities) and [§6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions) | **Out of scope** |
+| Raw ClickHouse rows and duplicate collapse (`DROP-STO-01`) | Yes (contract storage assertion) | `ReplacingMergeTree(received_at)` with `FINAL` last-write-wins | Model scope only: [`ContractProofs/Functions.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Functions.lean) models `DROP-STO-01`; conformance [`clickhouse-stored-values`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/clickhouse-stored-values) | **Tested (proof pending)** |
+| Effective retention (`DROP-STO-02`) | Yes | Enforced at ingest (`schemas.rs` / `pipeline.rs`) | Model scope only: [`ContractProofs/Functions.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Functions.lean) models `DROP-STO-02`; conformance [`out-of-retention`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/out-of-retention) | **Tested (proof pending)** |
+| Reference config accepted (`DROP-CFG-01`) | Yes | Accepted; `[carbonserver]` accepted but not served | Model scope only: [`ContractProofs/Functions.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Functions.lean) models `DROP-CFG-01`; conformance [`config-valid`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/config-valid) | **Tested (proof pending)** |
+| Unsupported write strategy rejected (`DROP-CFG-02`) | Yes | Rejected with `write-strategy` and `support only` diagnostics | Model scope only: [`ContractProofs/Functions.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Functions.lean) models `DROP-CFG-02`; conformance [`config-invalid`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/config-invalid) | **Tested (proof pending)** |
+| Prometheus `/metrics` contract | No (additive) | Serves `brownfield_ingest_*` names, labels and shared buckets | Additive — not oracle parity; [`scripts/metric_smoke.py`](scripts/metric_smoke.py) and [`metrics.rs`](crates/carbon/src/metrics.rs) unit tests | **Tested (proof pending)** |
 
 ## Lean 4 compatibility proofs
 
@@ -171,7 +172,7 @@ cd proofs/lean && lake build
 # Build completed successfully (9 jobs).
 ```
 
-`ContractProofs/Model.lean` and `ContractProofs/Functions.lean` model and prove the contract clauses `DROP-ING-01/02`, `DROP-TIME-01/02/03`, `DROP-TAG-01/02`, `DROP-API-02`, `DROP-API-03/FN-07`, `DROP-VAL-01/FN-04`, `DROP-FN-01..07`, `DROP-STO-01/02`, `DROP-CFG-01/02` over the starter fixtures. **Not proved:** that this Rust implementation refines the Lean model (implementation refinement proofs are explicitly listed as future work in `proofs/lean/README.md`), pickle semantics beyond the suite's protocol-2 fixture, and any clause excluded by the contract. Accordingly, drop-in status for this port is **Partial — Tested (proof pending)**; no row is **Proven drop-in**.
+`ContractProofs/Model.lean` and `ContractProofs/Functions.lean` model and prove the contract clauses `DROP-ING-01/02`, `DROP-TIME-01/02/03`, `DROP-TAG-01/02`, `DROP-API-02`, `DROP-API-03/FN-07`, `DROP-VAL-01/FN-04`, `DROP-FN-01..07`, `DROP-STO-01/02`, `DROP-CFG-01/02` over the starter fixtures. **Not proved:** that this Rust implementation refines the Lean model (implementation refinement proofs are explicitly listed as future work in `proofs/lean/README.md`), pickle semantics beyond the suite's protocol-2 fixture, and any clause excluded by the contract. Accordingly, the banner status is **Partial slice**; tested surfaces are **Tested (proof pending)** and no row is **Proven drop-in**.
 
 ## Deliberate deviations and gaps
 
