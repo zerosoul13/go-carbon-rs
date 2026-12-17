@@ -1,0 +1,103 @@
+name: Performance
+
+on:
+  schedule:
+    - cron: "30 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Repeats per benchmark scenario
+        default: "3"
+        required: false
+      soak_seconds:
+        description: Sustained soak duration in seconds
+        default: "180"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-carbon-rs-performance-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    name: Full benchmark, soak, and regression gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CLICKHOUSE_USER: brownfield
+      CLICKHOUSE_PASSWORD: brownfield-demo
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:26.3.78.119
+        ports:
+          - 8123:8123
+        env:
+          CLICKHOUSE_DB: graphite
+          CLICKHOUSE_USER: brownfield
+          CLICKHOUSE_PASSWORD: brownfield-demo
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+        options: >-
+          --health-cmd "clickhouse-client --user brownfield --password brownfield-demo --query 'SELECT 1'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.x"
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: true
+      - name: Build pinned go-carbon v0.19.1 oracle
+        run: scripts/build-oracle.sh
+      - name: Build subject (release)
+        run: cargo build --release --locked --bin go-carbon-rs
+      - name: Run short gate
+        run: |
+          set -euo pipefail
+          python3 bench/bench.py \
+            --clickhouse-url http://127.0.0.1:8123 \
+            --report bench/results/gate.json
+      - name: Run full Go vs Rust benchmark and baseline gate
+        run: |
+          set -euo pipefail
+          python3 bench/loadtest.py \
+            --clickhouse-url http://127.0.0.1:8123 \
+            --runs "${{ inputs.runs || 3 }}" \
+            --baseline bench/results/baseline.json \
+            --gate
+      - name: Run soak (retention, restart, sustained load)
+        if: always()
+        run: |
+          set -euo pipefail
+          python3 bench/soak.py \
+            --clickhouse-url http://127.0.0.1:8123 \
+            --duration "${{ inputs.soak_seconds || 180 }}"
+      - name: Publish report to job summary
+        if: always()
+        run: |
+          {
+            echo "## go-carbon-rs performance"
+            for f in bench/results/latest.md bench/results/soak-latest.md; do
+              if [ -f "$f" ]; then
+                echo
+                cat "$f"
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance-reports
+          path: |
+            bench/results/latest.json
+            bench/results/latest.md
+            bench/results/soak-latest.json
+            bench/results/soak-latest.md
+            bench/results/gate.json
+          if-no-files-found: warn

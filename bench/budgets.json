@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "reference": {
+    "note": "Thresholds are derived from the published baseline in bench/results/baseline.json; see bench/README.md.",
+    "oracle": "go-graphite/go-carbon v0.19.1 (9a857e8fb988b2ca75d15669d789f617ab014328)",
+    "clickhouse": "26.3.78.119",
+    "generated_at": "2026-12-17T22:05:04+00:00",
+    "commit": "8b3ca3d1a669c2052ea9077e571f123b859cd1e5",
+    "hardware": "AMD Ryzen 7 5700G with Radeon Graphics, 16 CPUs, kernel 6.18.58.1-microsoft-standard-WSL2 (shared sandbox VM)"
+  },
+  "ci_gate": {
+    "lines": 200000,
+    "runs": 3,
+    "max_rust_cpu_ratio_vs_go": 1.5,
+    "max_rust_rss_ratio_vs_go": 2.0,
+    "max_rust_peak_rss_mb": 256.0,
+    "max_rust_clickhouse_write_mean_ms": 250.0,
+    "max_rust_clickhouse_write_p95_ms": 400.0
+  },
+  "regression": {
+    "throughput_drop_pct": 35.0,
+    "cpu_us_per_line_increase_pct": 50.0,
+    "peak_rss_increase_pct": 80.0,
+    "clickhouse_write_p95_increase_pct": 150.0
+  },
+  "soak": {
+    "max_peak_rss_mb": 256.0,
+    "max_rss_growth_mb": 64.0
+  }
+}
