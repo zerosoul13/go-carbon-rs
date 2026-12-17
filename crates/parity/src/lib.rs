@@ -549,8 +549,12 @@ impl PairEnv {
             &oracle_dir.join("tags"),
             ports.subject_tcp_udp,
             ports.subject_pickle,
-            &config.clickhouse_url,
-            &db,
+            SubjectClickHouse {
+                url: &config.clickhouse_url,
+                database: &db,
+                user: config.clickhouse_user.as_deref(),
+                password: config.clickhouse_password.as_deref(),
+            },
         );
         fs::write(&oracle_conf, oracle_conf_text)
             .map_err(|error| format!("cannot write oracle config: {error}"))?;
@@ -934,15 +938,28 @@ encoding = "console"
     )
 }
 
+struct SubjectClickHouse<'a> {
+    url: &'a str,
+    database: &'a str,
+    user: Option<&'a str>,
+    password: Option<&'a str>,
+}
+
 fn subject_config(
     whisper_dir: &Path,
     schema_path: &Path,
     tags_dir: &Path,
     port: u16,
     pickle_port: u16,
-    clickhouse_url: &str,
-    database: &str,
+    clickhouse: SubjectClickHouse<'_>,
 ) -> String {
+    let mut auth = String::new();
+    if let Some(user) = clickhouse.user {
+        auth.push_str(&format!("user = \"{}\"\n", toml_escape(user)));
+    }
+    if let Some(password) = clickhouse.password {
+        auth.push_str(&format!("password = \"{}\"\n", toml_escape(password)));
+    }
     format!(
         r#"[common]
 user = ""
@@ -1017,7 +1034,7 @@ encoding = "console"
 url = "{clickhouse_url}"
 database = "{database}"
 table = "metrics"
-batch-size = 1000
+{auth}batch-size = 1000
 flush-interval = "100ms"
 timeout = "5s"
 connect-retries = 10
@@ -1028,7 +1045,9 @@ auto-migrate = true
         whisper_dir = path_string(whisper_dir),
         schema_path = path_string(schema_path),
         tags_dir = path_string(tags_dir),
-        clickhouse_url = toml_escape(clickhouse_url),
+        clickhouse_url = toml_escape(clickhouse.url),
+        database = clickhouse.database,
+        auth = auth,
     )
 }
 

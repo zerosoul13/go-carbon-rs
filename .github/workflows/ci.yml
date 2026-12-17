@@ -60,8 +60,13 @@ jobs:
         image: clickhouse/clickhouse-server:26.3.78.119
         ports:
           - 8123:8123
+        env:
+          CLICKHOUSE_DB: graphite
+          CLICKHOUSE_USER: brownfield
+          CLICKHOUSE_PASSWORD: brownfield-demo
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
         options: >-
-          --health-cmd "clickhouse-client --query 'SELECT 1'"
+          --health-cmd "clickhouse-client --user brownfield --password brownfield-demo --query 'SELECT 1'"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
@@ -73,6 +78,9 @@ jobs:
       - name: Build go-carbon-rs
         run: cargo build --workspace --locked
       - name: Start go-carbon-rs and run metric smoke check
+        env:
+          CLICKHOUSE_USER: brownfield
+          CLICKHOUSE_PASSWORD: brownfield-demo
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/go-carbon"
@@ -134,8 +142,13 @@ jobs:
         image: clickhouse/clickhouse-server:26.3.78.119
         ports:
           - 8123:8123
+        env:
+          CLICKHOUSE_DB: graphite
+          CLICKHOUSE_USER: brownfield
+          CLICKHOUSE_PASSWORD: brownfield-demo
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
         options: >-
-          --health-cmd "clickhouse-client --query 'SELECT 1'"
+          --health-cmd "clickhouse-client --user brownfield --password brownfield-demo --query 'SELECT 1'"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
@@ -159,6 +172,8 @@ jobs:
             --subject-bin target/debug/go-carbon-rs \
             --whisperdump-bin target/oracle/whisperdump \
             --clickhouse-url http://127.0.0.1:8123 \
+            --clickhouse-user brownfield \
+            --clickhouse-password brownfield-demo \
             --report reports/parity-report.json \
             --work-dir target/parity-work | tee reports/parity-run.log
       - name: Upload parity report
