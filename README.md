@@ -22,6 +22,20 @@ No row in this repository is currently **Proven drop-in** (BRO-3 already self-la
 - Contract: [Drop-in compatibility contract v0.1.0](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md) (approved on BRO-1)
 - Golden-signal suite and stack: [zerosoul13/graphite-rs-stack](https://github.com/zerosoul13/graphite-rs-stack)
 
+## Verified Drop-in Coverage
+
+The north star for the modernization is **Verified Drop-in Coverage (VDC)**: the
+weighted share of catalogued, in-scope capabilities that are Proven drop-in.
+This repository is the **cache** component of that score. **Baseline
+(2026-12-17): 0.0%** — 0 proven of 16 in-scope cache capabilities (8 tested,
+8 gap; 1 out-of-scope excluded). A capability counts only when it is
+implemented, parity-tested, Lean-proven and README-visible; nothing clears the
+Lean-proof gate yet.
+
+See the [scorecard definition and movement rules](https://github.com/zerosoul13/carbon-relay-rs/blob/main/docs/scorecard/README.md)
+and the [published baseline](https://github.com/zerosoul13/carbon-relay-rs/blob/main/docs/scorecard/scorecard.md).
+Regenerate with `python3 docs/scorecard/vdc.py` (weekly, or on merge).
+
 ## Build, test, and run
 
 Rust is pinned by `rust-toolchain.toml` (`1.95.0`). No network is needed for unit tests once dependencies are fetched.
