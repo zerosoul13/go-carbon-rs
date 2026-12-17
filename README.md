@@ -2,7 +2,21 @@
 
 A Rust port of the [go-carbon](https://github.com/go-graphite/go-carbon) ingestion slice with ClickHouse as the storage backend. It accepts the classic go-carbon TOML configuration and the same Carbon plaintext and pickle inputs, enforces the configured Graphite retention/future policy, and writes raw rows to ClickHouse (`ReplacingMergeTree(received_at)`, `FINAL` last-write-wins).
 
-**Status: partial / not proven drop-in.** The in-contract Black-box parity and golden-signal conformance results below pass for the ingestion slice, and the Stack repository's Lean 4 proofs check the contract model. What is **not** proved is implementation refinement (that this Rust code refines the Lean model); the Lean proofs explicitly exclude that. Do not call this port a drop-in replacement until those proofs exist.
+**Status: Partial — Tested (proof pending); not a proven drop-in replacement.** The in-contract Black-box parity and golden-signal conformance results below pass for the ingestion slice, and the Stack repository's Lean 4 proofs check the contract model. What is **not** proved is implementation refinement (that this Rust code refines the Lean model); the Lean proofs explicitly exclude that. Do not call this port a drop-in replacement until those proofs exist.
+
+### Proof status vocabulary
+
+Shared across the Brownfield component READMEs (README Proof Wall, BRO-10):
+
+| Status | Meaning |
+| --- | --- |
+| **Proven drop-in** | Pinned-oracle parity/conformance evidence **and** a Lean 4 implementation-refinement proof linking the Rust code to the contract model. |
+| **Tested (proof pending)** | Behaviour matches the pinned oracle under recorded parity/conformance or focused tests; the Lean implementation-refinement proof is not yet written. Model-level theorems, where cited, cover the Lean model only. |
+| **Partial** | Some cases are tested, with named gaps or limits in the row. |
+| **Gap** | Required or claimed behaviour is missing or not verified. |
+| **Out of scope** | Explicitly excluded from the drop-in claim or owned by another component. |
+
+No row in this repository is currently **Proven drop-in** (BRO-3 already self-labels as partial/unproven; verified 2026-12-17 for BRO-14).
 
 - Oracle pin: `go-graphite/go-carbon` **v0.19.1** (`9a857e8fb988b2ca75d15669d789f617ab014328`)
 - Contract: [Drop-in compatibility contract v0.1.0](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md) (approved on BRO-1)
@@ -114,21 +128,25 @@ CREATE TABLE IF NOT EXISTS graphite.metrics (
 
 ## Compatibility matrix (contract v0.1.0)
 
-| Clause | Status in this repo | Evidence / note |
+Statuses use the shared vocabulary above. Model-level Lean proofs are cited as evidence
+but never satisfy **Proven drop-in** without an implementation-refinement proof; none
+exists yet.
+
+| Clause | Status | Evidence / note |
 | --- | --- | --- |
-| `DROP-ING-01` plaintext records | Pass — in-contract slice | `plaintext-gauge` conformance + parity `tcp_plaintext_values` |
-| `DROP-ING-02` malformed isolation | Pass — in-contract slice | `malformed-lines` + parity `invalid_inputs_and_retention_drops` |
-| `DROP-ING-03` pickle protocol 2 | Pass — in-contract slice | `pickle-ingest` + parity protocols 0–5 (0–5 broader than contract minimum) |
-| `DROP-TIME-01` out-of-order / duplicates | Pass — in-contract slice | `timestamp-duplicates` + parity `tcp_alignment_and_duplicates` |
-| `DROP-TIME-02` retention | Pass — in-contract slice | `out-of-retention` + parity retention drops; effective policy enforced at ingest |
-| `DROP-TIME-03` future clipping | Pass — in-contract slice (render clip) | `future-clipped`; ingest stores within-retention future points like the oracle, and the stack render query clips `timestamp <= now()` |
-| `DROP-TAG-01`, `DROP-TAG-02` tags / `seriesByTag` | Pass in combined stack (ingest split) | Ingest normalization (`tags_normalization` parity) is in this repo; `seriesByTag` is the Graphite query API in `graphite-api-rs`; combined `tags-normalization` conformance passes |
-| `DROP-API-*`, `DROP-VAL-01`, `DROP-FN-01..07` | Out of scope for this binary (query API) | Served by `graphite-api-rs` (BRO-4); verified end-to-end through the stack target (all applicable signals pass) |
-| `DROP-STO-01` raw rows / duplicate collapse | Pass — in-contract slice | `clickhouse-stored-values` |
-| `DROP-STO-02` effective retention | Pass — in-contract slice | Ingest retention check (`schemas.rs` / `pipeline.rs`); `out-of-retention` |
-| `DROP-CFG-01` reference config accepted | Pass | `config-valid`; `[carbonserver]` accepted but not served (documented deviation) |
-| `DROP-CFG-02` unsupported write strategy rejected | Pass | `config-invalid`; diagnostic contains `write-strategy` and `support only` |
-| Prometheus `/metrics` contract | Pass — smoke checked | `scripts/metric_smoke.py` + `metrics.rs` unit tests; `brownfield_ingest_*` names/labels/shared buckets |
+| `DROP-ING-01` plaintext records | **Tested (proof pending)** — in-contract slice passes | `plaintext-gauge` conformance + parity `tcp_plaintext_values` |
+| `DROP-ING-02` malformed isolation | **Tested (proof pending)** — in-contract slice passes | `malformed-lines` + parity `invalid_inputs_and_retention_drops` |
+| `DROP-ING-03` pickle protocol 2 | **Tested (proof pending)** — in-contract slice passes | `pickle-ingest` + parity protocols 0–5 (0–5 broader than contract minimum) |
+| `DROP-TIME-01` out-of-order / duplicates | **Tested (proof pending)** — in-contract slice passes | `timestamp-duplicates` + parity `tcp_alignment_and_duplicates` |
+| `DROP-TIME-02` retention | **Tested (proof pending)** — in-contract slice passes | `out-of-retention` + parity retention drops; effective policy enforced at ingest |
+| `DROP-TIME-03` future clipping | **Tested (proof pending)** — render clip checked | `future-clipped`; ingest stores within-retention future points like the oracle, and the stack render query clips `timestamp <= now()` |
+| `DROP-TAG-01`, `DROP-TAG-02` tags / `seriesByTag` | **Tested (proof pending)** — combined stack passes (ingest split) | Ingest normalization (`tags_normalization` parity) is in this repo; `seriesByTag` is the Graphite query API in `graphite-api-rs`; combined `tags-normalization` conformance passes |
+| `DROP-API-*`, `DROP-VAL-01`, `DROP-FN-01..07` | **Out of scope** — query API in another component | Served by `graphite-api-rs` (BRO-4); verified end-to-end through the stack target (all applicable signals pass) |
+| `DROP-STO-01` raw rows / duplicate collapse | **Tested (proof pending)** — in-contract slice passes | `clickhouse-stored-values` |
+| `DROP-STO-02` effective retention | **Tested (proof pending)** — in-contract slice passes | Ingest retention check (`schemas.rs` / `pipeline.rs`); `out-of-retention` |
+| `DROP-CFG-01` reference config accepted | **Tested (proof pending)** — passes | `config-valid`; `[carbonserver]` accepted but not served (documented deviation) |
+| `DROP-CFG-02` unsupported write strategy rejected | **Tested (proof pending)** — passes | `config-invalid`; diagnostic contains `write-strategy` and `support only` |
+| Prometheus `/metrics` contract | **Out of scope** — additive monitoring contract, not a drop-in clause | Smoke checked: `scripts/metric_smoke.py` + `metrics.rs` unit tests; `brownfield_ingest_*` names/labels/shared buckets |
 
 ## Lean 4 compatibility proofs
 
@@ -139,7 +157,7 @@ cd proofs/lean && lake build
 # Build completed successfully (9 jobs).
 ```
 
-`ContractProofs/Model.lean` and `ContractProofs/Functions.lean` model and prove the contract clauses `DROP-ING-01/02`, `DROP-TIME-01/02/03`, `DROP-TAG-01/02`, `DROP-API-02`, `DROP-API-03/FN-07`, `DROP-VAL-01/FN-04`, `DROP-FN-01..07`, `DROP-STO-01/02`, `DROP-CFG-01/02` over the starter fixtures. **Not proved:** that this Rust implementation refines the Lean model (implementation refinement proofs are explicitly listed as future work in `proofs/lean/README.md`), pickle semantics beyond the suite's protocol-2 fixture, and any clause excluded by the contract. Accordingly, drop-in status for this port remains **partial/unproven**.
+`ContractProofs/Model.lean` and `ContractProofs/Functions.lean` model and prove the contract clauses `DROP-ING-01/02`, `DROP-TIME-01/02/03`, `DROP-TAG-01/02`, `DROP-API-02`, `DROP-API-03/FN-07`, `DROP-VAL-01/FN-04`, `DROP-FN-01..07`, `DROP-STO-01/02`, `DROP-CFG-01/02` over the starter fixtures. **Not proved:** that this Rust implementation refines the Lean model (implementation refinement proofs are explicitly listed as future work in `proofs/lean/README.md`), pickle semantics beyond the suite's protocol-2 fixture, and any clause excluded by the contract. Accordingly, drop-in status for this port is **Partial — Tested (proof pending)**; no row is **Proven drop-in**.
 
 ## Deliberate deviations and gaps
 
