@@ -182,3 +182,13 @@ cd proofs/lean && lake build
 - Stack wiring (`compose.yaml`, `docker/go-carbon-rs.Dockerfile`, `deploy/go-carbon/`) is wired in `graphite-rs-stack` and validated by static checks plus the `rust-compose` CI job; the sandbox used for this slice had no Docker/Podman runtime, so local evidence used native processes. Container build/run remains a CI obligation.
 - Prometheus metric names are the shared Brownfield contract (`brownfield_ingest_*`), not upstream go-carbon metric-name parity.
 - Implementation refinement is not Lean-proved; see above.
+
+## Releasing
+
+Component tags (`vMAJOR.MINOR.PATCH`) are gated by the shared
+[release gate checklist](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/release-gate.md)
+and reusable workflow: `.github/workflows/release.yml` calls
+`graphite-rs-stack/.github/workflows/component-release.yml`, which verifies
+version/CHANGELOG/stack-pin consistency and runs every proof-bar gate before
+publishing release notes (with provenance and known gaps), binaries, SBOM and
+the container image. See [CHANGELOG.md](CHANGELOG.md) for the release history.
