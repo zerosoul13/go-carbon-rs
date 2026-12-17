@@ -205,7 +205,12 @@ CREATE TABLE IF NOT EXISTS graphite.metrics (
 Statuses use the shared vocabulary above. Model-level Lean proofs are cited as evidence
 but never satisfy **Proven drop-in** without an implementation-refinement proof; none
 exists yet, so tests are **Tested (proof pending)** and every Lean citation is marked
-"model scope only".
+"model scope only". The per-clause proof-status table is
+[`docs/proof-status.md`](docs/proof-status.md), checked by CI; the stack-wide
+implementation-refinement definition, plan, cost and decision are in
+[graphite-rs-stack ADR 0002](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/adr/0002-lean-implementation-refinement-proof-bar.md)
+and the
+[Lean implementation-refinement plan](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/plan/lean-implementation-refinement.md).
 
 | Capability | Oracle (pinned version) | Rust | Evidence | Status |
 | --- | --- | --- | --- | --- |
