@@ -507,15 +507,12 @@ impl Config {
     }
 
     fn validate_cache(&self) -> Result<(), ConfigError> {
-        if !matches!(
-            self.cache.write_strategy.as_str(),
-            "max" | "sorted" | "noop"
-        ) {
+        if let Err(diagnostic) = config_policy::check_write_strategy(&self.cache.write_strategy) {
             return Err(ConfigError::new(
-                "cache.write-strategy",
+                diagnostic.key,
                 format!(
-                    "unknown strategy {:?}; support only \"max\", \"sorted\" or \"noop\"",
-                    self.cache.write_strategy
+                    "unknown strategy {:?}; {} \"max\", \"sorted\" or \"noop\"",
+                    self.cache.write_strategy, diagnostic.hint
                 ),
             ));
         }
