@@ -110,6 +110,7 @@ pub struct Metrics {
     accepted: AtomicU64,
     rejected_parse: AtomicU64,
     rejected_invalid: AtomicU64,
+    rejected_invalid_name: AtomicU64,
     rejected_retention: AtomicU64,
     rejected_queue_full: AtomicU64,
     cache_points: AtomicI64,
@@ -134,6 +135,7 @@ impl Metrics {
             accepted: AtomicU64::new(0),
             rejected_parse: AtomicU64::new(0),
             rejected_invalid: AtomicU64::new(0),
+            rejected_invalid_name: AtomicU64::new(0),
             rejected_retention: AtomicU64::new(0),
             rejected_queue_full: AtomicU64::new(0),
             cache_points: AtomicI64::new(0),
@@ -177,10 +179,10 @@ impl Metrics {
             return;
         }
         let counter = match reason {
-            DropReason::InvalidName
-            | DropReason::TagsNormalize
-            | DropReason::NoSchema
-            | DropReason::TimestampRange => &self.rejected_invalid,
+            DropReason::InvalidName => &self.rejected_invalid_name,
+            DropReason::TagsNormalize | DropReason::NoSchema | DropReason::TimestampRange => {
+                &self.rejected_invalid
+            }
             DropReason::Retention => &self.rejected_retention,
             DropReason::CacheOverflow | DropReason::ShutdownUnflushed => &self.rejected_queue_full,
         };
@@ -265,6 +267,7 @@ impl Metrics {
         for (reason, counter) in [
             ("parse", &self.rejected_parse),
             ("invalid", &self.rejected_invalid),
+            ("invalid_name", &self.rejected_invalid_name),
             ("retention", &self.rejected_retention),
             ("queue_full", &self.rejected_queue_full),
         ] {
@@ -673,6 +676,7 @@ mod tests {
         metrics.record_received(Protocol::Pickle, 7);
         metrics.record_accepted(Protocol::Tcp, 3);
         metrics.record_rejected(Protocol::Udp, 1);
+        metrics.record_dropped(DropReason::InvalidName, 1);
         metrics.record_dropped(DropReason::Retention, 2);
         metrics.cache_added(5);
         metrics.cache_popped(5);
@@ -703,6 +707,9 @@ mod tests {
         ));
         assert!(rendered.contains(
             "brownfield_ingest_points_rejected_total{reason=\"invalid\",env=\"test\"} 0"
+        ));
+        assert!(rendered.contains(
+            "brownfield_ingest_points_rejected_total{reason=\"invalid_name\",env=\"test\"} 1"
         ));
         assert!(rendered.contains(
             "brownfield_ingest_points_rejected_total{reason=\"queue_full\",env=\"test\"} 0"

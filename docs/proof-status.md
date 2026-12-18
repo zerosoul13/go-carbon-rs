@@ -56,3 +56,11 @@ contract §2 exclusion recorded in
 [ADR 0001](adr/0001-carbonlink-out-of-scope.md), not a normative clause, so they
 have no proof-status row. `[carbonlink] enabled = true` fails startup with the
 named `carbonlink.enabled` error.
+
+Metric names containing invalid UTF-8 bytes are an explicit contract §6
+exclusion: ClickHouse `String` columns and the Graphite HTTP/JSON query API are
+UTF-8, so go-carbon-rs rejects and drops these points with the named
+`brownfield_ingest_points_rejected_total{reason="invalid_name"}` counter instead
+of storing raw bytes. Regression tests cover plaintext and pickle
+(`crates/carbon/src/input.rs`); NUL-byte and over-long names the oracle's
+Whisper writer refuses remain dropped alike.
