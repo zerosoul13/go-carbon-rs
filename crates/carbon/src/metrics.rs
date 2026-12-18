@@ -426,7 +426,10 @@ fn write_sample(
     out.push('\n');
 }
 
-pub type ReadyCheck = Arc<dyn Fn() -> bool + Send + Sync>;
+/// Readiness probe used by `/readyz`. `Ok(())` means the ingest process can
+/// serve traffic AND persist accepted points to ClickHouse; `Err` carries the
+/// human-readable reason exposed in the 503 response body.
+pub type ReadyCheck = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 
 pub struct MetricsServer {
     addr: SocketAddr,
@@ -601,25 +604,30 @@ fn handle_connection(
             head_only,
         )
     } else if path == "/readyz" {
-        let is_ready = ready.is_none_or(|check| check());
-        if is_ready {
-            write_response(
+        let check = match ready {
+            Some(check) => check(),
+            None => Ok(()),
+        };
+        match check {
+            Ok(()) => write_response(
                 &mut stream,
                 200,
                 "OK",
                 "text/plain; charset=utf-8",
                 b"ready\n",
                 head_only,
-            )
-        } else {
-            write_response(
-                &mut stream,
-                503,
-                "Service Unavailable",
-                "text/plain; charset=utf-8",
-                b"clickhouse unavailable\n",
-                head_only,
-            )
+            ),
+            Err(reason) => {
+                let body = format!("not ready: {reason}\n");
+                write_response(
+                    &mut stream,
+                    503,
+                    "Service Unavailable",
+                    "text/plain; charset=utf-8",
+                    body.as_bytes(),
+                    head_only,
+                )
+            }
         }
     } else {
         write_response(
@@ -757,14 +765,21 @@ mod tests {
     #[test]
     fn readyz_reflects_clickhouse_readiness() {
         let metrics = Arc::new(Metrics::new());
-        let ready = Arc::new(AtomicBool::new(false));
-        let check_flag = ready.clone();
+        let reason: Arc<std::sync::Mutex<Option<String>>> = Arc::new(std::sync::Mutex::new(Some(
+            "ClickHouse writes failing".into(),
+        )));
+        let check_reason = reason.clone();
         let server = MetricsServer::start_with_ready(
             "127.0.0.1:0",
             "/metrics",
             BTreeMap::new(),
             metrics,
-            Some(Arc::new(move || check_flag.load(Ordering::Relaxed))),
+            Some(Arc::new(move || {
+                match check_reason.lock().unwrap().clone() {
+                    Some(reason) => Err(reason),
+                    None => Ok(()),
+                }
+            })),
         )
         .unwrap();
         let addr = server.addr();
@@ -780,8 +795,8 @@ mod tests {
         };
         let (status, body) = request("/readyz");
         assert!(status.contains("503"));
-        assert!(body.contains("clickhouse unavailable"));
-        ready.store(true, Ordering::Relaxed);
+        assert!(body.contains("not ready: ClickHouse writes failing"));
+        *reason.lock().unwrap() = None;
         let (status, body) = request("/readyz");
         assert!(status.contains("200"));
         assert!(body.ends_with("ready\n"));

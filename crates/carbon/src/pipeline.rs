@@ -52,12 +52,20 @@ struct CacheState {
     size: u64,
 }
 
+#[derive(Default)]
+struct ReadinessState {
+    schema_ready: bool,
+    last_startup_error: Option<String>,
+    last_flush_error: Option<String>,
+}
+
 pub struct Pipeline {
     config: PipelineConfig,
     schemas: SchemaSet,
     clickhouse: ClickHouseClient,
     metrics: Arc<Metrics>,
     cache: Mutex<CacheState>,
+    readiness: Mutex<ReadinessState>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -109,6 +117,7 @@ impl Pipeline {
                 series: BTreeMap::new(),
                 size: 0,
             }),
+            readiness: Mutex::new(ReadinessState::default()),
         }))
     }
 
@@ -122,6 +131,54 @@ impl Pipeline {
 
     pub fn clickhouse(&self) -> &ClickHouseClient {
         &self.clickhouse
+    }
+
+    fn lock_readiness(&self) -> std::sync::MutexGuard<'_, ReadinessState> {
+        self.readiness
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn record_startup_error(&self, error: &str) {
+        self.lock_readiness().last_startup_error = Some(error.to_string());
+    }
+
+    fn mark_schema_ready(&self) {
+        let mut readiness = self.lock_readiness();
+        readiness.schema_ready = true;
+        readiness.last_startup_error = None;
+    }
+
+    fn record_flush_result(&self, result: &Result<FlushOutcome, String>) {
+        self.lock_readiness().last_flush_error = match result {
+            Ok(_) => None,
+            Err(error) => Some(error.clone()),
+        };
+    }
+
+    /// Honest readiness for `/readyz` and container healthchecks.
+    ///
+    /// A container is ready only when the schema was prepared, the latest
+    /// ClickHouse write succeeded (or no write has failed), and the configured
+    /// table is still reachable. A `SELECT 1` ping alone would report healthy
+    /// while every INSERT is failing, which is the false-green case this
+    /// guards against.
+    pub fn readiness(&self) -> Result<(), String> {
+        {
+            let state = self.lock_readiness();
+            if !state.schema_ready {
+                return Err(match &state.last_startup_error {
+                    Some(error) => format!("ClickHouse schema not ready: {error}"),
+                    None => "ClickHouse schema not ready".to_string(),
+                });
+            }
+            if let Some(error) = &state.last_flush_error {
+                return Err(format!("ClickHouse writes failing: {error}"));
+            }
+        }
+        self.clickhouse
+            .verify_table()
+            .map_err(|error| format!("ClickHouse unavailable: {error}"))
     }
 
     pub fn prepare_schema(&self) -> Result<Vec<String>, String> {
@@ -147,13 +204,23 @@ impl Pipeline {
         let mut last_error = String::new();
         for attempt in 1..=attempts {
             match self.prepare_schema() {
-                Ok(applied) => return Ok(applied),
+                Ok(applied) => {
+                    self.mark_schema_ready();
+                    return Ok(applied);
+                }
                 Err(error) => {
+                    self.record_startup_error(&error);
                     last_error = error;
                     if attempt < attempts {
-                        eprintln!(
-                            "go-carbon-rs: ClickHouse not ready (attempt {attempt}/{attempts}): {last_error}"
-                        );
+                        // Compose gates startup on ClickHouse health, so a
+                        // healthy cold start logs nothing here. During a real
+                        // outage log at a bounded cadence instead of stalling
+                        // with a flood of per-second lines.
+                        if attempt % 10 == 0 {
+                            eprintln!(
+                                "go-carbon-rs: ClickHouse not ready (attempt {attempt}/{attempts}): {last_error}"
+                            );
+                        }
                         thread::sleep(self.config.connect_retry_interval);
                     }
                 }
@@ -275,6 +342,12 @@ impl Pipeline {
 
     /// Drains pending series into ClickHouse batches until the cache is empty or a write fails.
     pub fn flush_once(&self, now: i64) -> Result<FlushOutcome, String> {
+        let result = self.flush_once_inner(now);
+        self.record_flush_result(&result);
+        result
+    }
+
+    fn flush_once_inner(&self, now: i64) -> Result<FlushOutcome, String> {
         let mut outcome = FlushOutcome::default();
         loop {
             let mut rows: Vec<Row> = Vec::new();
@@ -936,6 +1009,149 @@ mod tests {
         assert!(rendered.contains("brownfield_ingest_queue_depth 0"));
         assert!(rendered.contains("brownfield_ingest_clickhouse_batches_written_total 1"));
     }
+
+    fn conditional_server(
+        respond: impl Fn(&str) -> u16 + Send + Sync + 'static,
+    ) -> (
+        String,
+        Arc<AtomicBool>,
+        Arc<AtomicUsize>,
+        thread::JoinHandle<()>,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_flag = stop.clone();
+        let requests = Arc::new(AtomicUsize::new(0));
+        let counter = requests.clone();
+        let handle = thread::spawn(move || {
+            while !stop_flag.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let mut request = Vec::new();
+                        let mut buffer = [0u8; 4096];
+                        loop {
+                            let read = stream.read(&mut buffer).unwrap_or(0);
+                            if read == 0 {
+                                break;
+                            }
+                            request.extend_from_slice(&buffer[..read]);
+                            if let Some(end) =
+                                request.windows(4).position(|window| window == b"\r\n\r\n")
+                            {
+                                let headers =
+                                    String::from_utf8_lossy(&request[..end]).to_lowercase();
+                                let length = headers
+                                    .lines()
+                                    .find_map(|line| line.strip_prefix("content-length:"))
+                                    .and_then(|value| value.trim().parse::<usize>().ok())
+                                    .unwrap_or(0);
+                                while request.len() < end + 4 + length {
+                                    let read = stream.read(&mut buffer).unwrap_or(0);
+                                    if read == 0 {
+                                        break;
+                                    }
+                                    request.extend_from_slice(&buffer[..read]);
+                                }
+                                break;
+                            }
+                        }
+                        counter.fetch_add(1, Ordering::SeqCst);
+                        let text = String::from_utf8_lossy(&request).to_lowercase();
+                        let status = respond(&text);
+                        let reason = if status < 400 { "OK" } else { "ERROR" };
+                        let body = if status >= 400 { "fake failure" } else { "" };
+                        let response = format!(
+                            "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = stream.write_all(response.as_bytes());
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(2));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        (format!("http://{addr}"), stop, requests, handle)
+    }
+
+    #[test]
+    fn readiness_is_not_false_green_when_select_succeeds_but_inserts_fail() {
+        let fail_inserts = Arc::new(AtomicBool::new(true));
+        let flag = fail_inserts.clone();
+        let (url, stop, requests, server) = conditional_server(move |request| {
+            if request.contains("insert") && fail_inserts.load(Ordering::SeqCst) {
+                500
+            } else {
+                200
+            }
+        });
+        let pipeline = test_pipeline(test_config(url), Arc::new(Metrics::new()));
+        assert!(
+            pipeline
+                .readiness()
+                .unwrap_err()
+                .contains("schema not ready")
+        );
+
+        pipeline.prepare_schema_with_retries().unwrap();
+        assert_eq!(pipeline.readiness(), Ok(()));
+
+        let now = 10_000;
+        pipeline.add_batch(IngestBatch {
+            protocol: Protocol::Tcp,
+            name: b"a.b".to_vec(),
+            points: vec![Point {
+                timestamp: now - 10,
+                value: 1.5,
+            }],
+        });
+        let error = pipeline.flush_once(now).unwrap_err();
+        assert!(error.contains("500"), "{error}");
+        let readiness = pipeline.readiness().unwrap_err();
+        assert!(readiness.contains("writes failing"), "{readiness}");
+        assert!(readiness.contains("500"), "{readiness}");
+
+        flag.store(false, Ordering::SeqCst);
+        pipeline.flush_once(now).unwrap();
+        assert_eq!(pipeline.readiness(), Ok(()));
+        assert!(requests.load(Ordering::SeqCst) >= 4);
+        stop.store(true, Ordering::SeqCst);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn readiness_reports_startup_failure_and_unreachable_table() {
+        let fail = Arc::new(AtomicBool::new(true));
+        let flag = fail.clone();
+        let (url, stop, _requests, server) = conditional_server(move |_| {
+            if fail.load(Ordering::SeqCst) {
+                503
+            } else {
+                200
+            }
+        });
+        let pipeline = test_pipeline(test_config(url), Arc::new(Metrics::new()));
+        let error = pipeline.prepare_schema_with_retries().unwrap_err();
+        assert!(error.contains("503"), "{error}");
+        let readiness = pipeline.readiness().unwrap_err();
+        assert!(readiness.contains("schema not ready"), "{readiness}");
+        assert!(readiness.contains("503"), "{readiness}");
+
+        flag.store(false, Ordering::SeqCst);
+        pipeline.prepare_schema_with_retries().unwrap();
+        assert_eq!(pipeline.readiness(), Ok(()));
+
+        flag.store(true, Ordering::SeqCst);
+        let readiness = pipeline.readiness().unwrap_err();
+        assert!(readiness.contains("ClickHouse unavailable"), "{readiness}");
+        stop.store(true, Ordering::SeqCst);
+        server.join().unwrap();
+    }
+
     fn aggregation_rule(method: AggregationMethod, xff: f32) -> AggregationRule {
         AggregationRule {
             name: "test".into(),

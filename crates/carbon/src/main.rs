@@ -141,6 +141,25 @@ fn run_server(config_path: Option<&str>) -> Result<(), String> {
     let schema_set = config.load_schemas()?;
     let metrics = Arc::new(Metrics::new());
     let pipeline = Pipeline::new(&config, schema_set, metrics.clone())?;
+
+    // Start the HTTP server before preparing ClickHouse schema so `/readyz`
+    // reports 503 (with the real reason) while ClickHouse is still starting
+    // instead of the container appearing health-checkable without a listener.
+    let metrics_server = match config.prometheus_listen() {
+        Some(listen) => {
+            let ready_pipeline = pipeline.clone();
+            let ready: ReadyCheck = Arc::new(move || ready_pipeline.readiness());
+            Some(MetricsServer::start_with_ready(
+                listen,
+                &config.prometheus.endpoint,
+                config.prometheus.labels.clone(),
+                metrics.clone(),
+                Some(ready),
+            )?)
+        }
+        None => None,
+    };
+
     let applied = pipeline.prepare_schema_with_retries()?;
     if !applied.is_empty() {
         eprintln!(
@@ -156,20 +175,6 @@ fn run_server(config_path: Option<&str>) -> Result<(), String> {
         .map_err(|error| format!("cannot install SIGTERM handler: {error}"))?;
 
     let receivers = input::start_all(&config, pipeline.clone(), metrics.clone())?;
-    let metrics_server = match config.prometheus_listen() {
-        Some(listen) => {
-            let clickhouse = pipeline.clickhouse().clone();
-            let ready: ReadyCheck = Arc::new(move || clickhouse.ping());
-            Some(MetricsServer::start_with_ready(
-                listen,
-                &config.prometheus.endpoint,
-                config.prometheus.labels.clone(),
-                metrics.clone(),
-                Some(ready),
-            )?)
-        }
-        None => None,
-    };
     let persister = spawn_persister(pipeline.clone(), stop.clone());
 
     let receiver_summary = receivers

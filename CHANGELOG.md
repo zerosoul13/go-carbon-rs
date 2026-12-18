@@ -28,6 +28,14 @@ section before tagging.
 
 ### Changed
 
+- `/readyz` is now write-aware instead of a `SELECT 1` ping: it returns `503`
+  with a reason while ClickHouse schema preparation is pending, while the last
+  flush is failing (for example wrong table, permissions, or disk errors), or
+  when the configured table probe fails, and recovers automatically after the
+  next successful flush (BRO-52). The Prometheus HTTP server now starts before
+  schema preparation, startup retry logging is throttled (attempts 10, 20,
+  ...), and regression tests cover the false-green `SELECT 1` succeeds /
+  `INSERT` fails case.
 - Documented carbonlink recent-point cache queries as out of scope
   (`docs/adr/0001-carbonlink-out-of-scope.md`); `[carbonlink] enabled = true`
   now fails configuration validation and startup with the named
