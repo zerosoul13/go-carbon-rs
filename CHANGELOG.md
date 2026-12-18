@@ -72,6 +72,13 @@ section before tagging.
   `storage-aggregation.conf` fixture, comparing raw and aggregated archive
   values with go-carbon v0.19.1: 10/10 in-contract scenarios pass, 3 documented
   deliberate differences, 0 unexpected differences.
+- Protocol-0 non-ASCII pickle metric-name behavior (DEF-008, BRO-60): documented
+  as a deliberate deviation and pinned by the `pickle_protocol0_unicode_metric_name`
+  parity scenario, protocol-0/2/4 unicode fixtures, and unit tests
+  `decodes_protocol_zero_latin1_unicode_name_as_utf8` and
+  `decodes_protocol_two_and_four_utf8_unicode_names`. Raw Latin-1 `Vpk4.p0.\xfc\n`
+  decodes to `pk4.p0.ü`, whereas pinned go-carbon v0.19.1 stores U+FFFD; protocol
+  2+ UTF-8 names match the oracle. No proof-status upgrade.
 - Lean model `ContractProofs/Aggregation.lean` for `DROP-STO-03` aggregation
   methods, `xFilesFactor` threshold, and cascade fixtures (model scope only;
   implementation refinement pending).

@@ -106,6 +106,43 @@
       "differences": []
     },
     {
+      "name": "pickle_protocol0_unicode_metric_name",
+      "scope": "deliberate_difference",
+      "description": "Protocol 0 UNICODE (V) encodes non-ASCII as raw Latin-1; Rust decodes 0xfc to UTF-8 \u00fc while upstream og-rek replaces it with U+FFFD (protocol 2+ UTF-8 names match)",
+      "expected_series": 0,
+      "oracle_series": 1,
+      "subject_series": 1,
+      "status": "documented_difference",
+      "differences": [
+        {
+          "metric": "pk4.p0.\u00fc",
+          "kind": "oracle_subject_mismatch",
+          "expected": null,
+          "oracle": [],
+          "subject": [
+            {
+              "timestamp": 1797621060,
+              "value_bits": 4620974692658839552
+            }
+          ],
+          "counterexample": "pickle_protocol0_unicode_metric_name: metric pk4.p0.\u00fc differs: left=[] right=[(1797621060,0x4021000000000000)]"
+        },
+        {
+          "metric": "pk4.p0.\ufffd",
+          "kind": "oracle_subject_mismatch",
+          "expected": null,
+          "oracle": [
+            {
+              "timestamp": 1797621060,
+              "value_bits": 4620974692658839552
+            }
+          ],
+          "subject": [],
+          "counterexample": "pickle_protocol0_unicode_metric_name: metric pk4.p0.\ufffd differs: left=[(1797621060,0x4021000000000000)] right=[]"
+        }
+      ]
+    },
+    {
       "name": "pickle_negative_integer_value",
       "scope": "deliberate_difference",
       "description": "Upstream og-rek decodes BININT -1 as 4294967295; Rust preserves -1",
@@ -383,6 +420,32 @@
   ],
   "deliberate_differences": [
     {
+      "metric": "pk4.p0.\u00fc",
+      "kind": "oracle_subject_mismatch",
+      "expected": null,
+      "oracle": [],
+      "subject": [
+        {
+          "timestamp": 1797621060,
+          "value_bits": 4620974692658839552
+        }
+      ],
+      "counterexample": "pickle_protocol0_unicode_metric_name: metric pk4.p0.\u00fc differs: left=[] right=[(1797621060,0x4021000000000000)]"
+    },
+    {
+      "metric": "pk4.p0.\ufffd",
+      "kind": "oracle_subject_mismatch",
+      "expected": null,
+      "oracle": [
+        {
+          "timestamp": 1797621060,
+          "value_bits": 4620974692658839552
+        }
+      ],
+      "subject": [],
+      "counterexample": "pickle_protocol0_unicode_metric_name: metric pk4.p0.\ufffd differs: left=[(1797621060,0x4021000000000000)] right=[]"
+    },
+    {
       "metric": "deliberate.negative_value",
       "kind": "oracle_subject_mismatch",
       "expected": null,
@@ -542,7 +605,7 @@
     "in_contract_scenarios": 11,
     "in_contract_passed": 11,
     "in_contract_failed": 0,
-    "documented_differences": 10,
+    "documented_differences": 12,
     "unexpected_differences": 0
   }
 }
