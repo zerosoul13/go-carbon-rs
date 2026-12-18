@@ -5,8 +5,10 @@ One row per normative clause of the stack
 with clauses owned by another component marked **Out of scope** and linked to
 the contract ownership rules. Status vocabulary is the shared README Proof Wall
 vocabulary (**Proven drop-in / Tested (proof pending) / Partial / Gap / Out of scope**).
-No clause is **Proven drop-in**: the Lean proofs cover the contract model only
-and implementation refinement is not proved.
+`DROP-CFG-02` is **Proven drop-in** via a machine-checked Lean implementation-refinement
+theorem tied to the Rust source hashes. All other clauses remain **Tested (proof
+pending)** or **Partial**: their Lean proofs cover the contract model only and
+implementation refinement is not proved.
 
 What implementation refinement means, the model-to-code proof plan, cost, and
 change control are recorded in
@@ -31,7 +33,7 @@ contract clause or behavioural evidence change.
 | `DROP-STO-02` | Effective retention makes out-of-retention samples unobservable. | refinement (stateful) | model scope only: `storage_old_point_not_rendered`, `old_sample_not_visible` | none (model-to-code link not started) | Conformance signal `out-of-retention`; retention enforced at ingest (`crates/carbon/src/schemas.rs`, `crates/carbon/src/pipeline.rs`). | **Tested (proof pending)** |
 | `DROP-STO-03` | `storage-aggregation.conf` methods (`average`/`avg`, `sum`, `min`, `max`, `last`), `xFilesFactor`, and multi-archive propagation reproduce the oracle's lower-archive values. | refinement (stateful) | model scope only: `aggregationMethod_average_fixture`, `aggregationMethod_sum_fixture`, `aggregationMethod_last_fixture`, `aggregationMethod_max_fixture`, `aggregationMethod_min_fixture`, `xff_three_of_five_at_half_propagates`, `xff_three_of_five_at_six_tenths_propagates`, `xff_three_of_five_below_eight_tenths`, `xff_two_of_five_below_half`, `fixture_average_rollup`, `fixture_sum_rollup`, `fixture_last_rollup`, `fixture_max_rollup`, `fixture_min_rollup`, `fixture_boundary_rollup`, `fixture_strict_no_rollup`, `fixture_half_no_rollup`, `cascade_stops_when_lower_fails`, `cascade_continues_when_lower_propagates` | none (model-to-code link not started) | Parity `storage_aggregation_rollups` in [`reports/parity-report.json`](../reports/parity-report.json); unit tests cover parsing, methods, xFilesFactor, persisted archive state, and cascade (`crates/carbon/src/aggregation.rs`, `crates/carbon/src/pipeline.rs`). | **Tested (proof pending)** |
 | `DROP-CFG-01` | The reference go-carbon configuration is accepted. | refinement (pure) | model scope only: `reference_config_shape`, `reference_config_accepted` | none (model-to-code link not started) | Conformance signal `config-valid`. | **Tested (proof pending)** |
-| `DROP-CFG-02` | Unsupported cache write strategy is rejected with the required diagnostics. | refinement (pure) | model scope only: `invalid_write_strategy_rejected` | none (pure core `crates/config-policy/src/lib.rs` factored for Charon/Aeneas translation; refinement proof pending in BRO-47) | Conformance signal `config-invalid`; pure-core unit tests in `crates/config-policy/src/lib.rs`. | **Tested (proof pending)** |
+| `DROP-CFG-02` | Unsupported cache write strategy is rejected with the required diagnostics. | refinement (pure) | `invalid_write_strategy_rejected`, `model_accepted_iff`, `model_rejected_iff` | `refines_DROP_CFG_02` (`Refinement/ConfigPolicy.lean`; translated `RustImpl/GoCarbonRs/ConfigPolicy`; manifest `refinement-manifest.json`) | Conformance signal `config-invalid`; pure-core unit tests in `crates/config-policy/src/lib.rs`; config contract signals. | **Proven drop-in** |
 | `DROP-API-01` | Graphite render JSON response shape matches the oracle. | none (out of scope for this component) | none | none | Owned by graphite-api-rs — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities). | **Out of scope** |
 | `DROP-API-02` | Query grid and null padding follow `(from, until]` semantics. | none (out of scope for this component) | none | none | Owned by graphite-api-rs — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities). | **Out of scope** |
 | `DROP-API-03` | Returned series identity and target names match Graphite. | none (out of scope for this component) | none | none | Owned by graphite-api-rs — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities). | **Out of scope** |
@@ -46,7 +48,8 @@ contract clause or behavioural evidence change.
 
 Model-level Lean citations are **model scope only** and do not satisfy
 **Proven drop-in** without a machine-checked refinement proof linked to the
-Rust source. Conformance and parity are executable evidence, not proof.
+Rust source; `DROP-CFG-02` has one (`refines_DROP_CFG_02`). Conformance and
+parity are executable evidence, not proof.
 
 Carbonlink recent-point cache queries (`cache.carbonlink`) are an explicit
 contract §2 exclusion recorded in
