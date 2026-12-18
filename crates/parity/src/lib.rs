@@ -1635,6 +1635,7 @@ fn expected_core_series(base: i64) -> BTreeMap<String, Vec<PointKey>> {
     add("tcp.float.inf", &[(base - 360, f64::NEG_INFINITY)]);
     add("tcp.align.one", &[(base - 420, 3.0)]);
     add("tcp.align.two", &[(base - 480, 8.0)]);
+    add("tcp.align.floatts", &[(base - 60, 5.0)]);
     add("tcp.edge.zero", &[(base - 540, -0.0)]);
     add("tcp.edge.large", &[(base - 600, 1e300)]);
     add("tcp.repeat", &[(base - 660, 6.0)]);
@@ -1673,6 +1674,7 @@ fn core_tcp_payload(now: i64, base: i64) -> String {
         format!("tcp.align.one 3 {}\n", base - 420 + 40),
         format!("tcp.align.two 8 {}\n", base - 480 + 50),
         format!("tcp.align.two 4 {}\n", base - 480 + 10),
+        format!("tcp.align.floatts 5 {}.9\n", base - 60),
         format!("tcp.edge.zero -0 {}\n", base - 540),
         format!("tcp.edge.large 1e300 {}\n", base - 600),
         format!("tcp.repeat 5 {}\n", base - 660),
