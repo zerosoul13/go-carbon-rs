@@ -178,11 +178,24 @@ Existing go-carbon TOML sections are parsed with `deny_unknown_fields` and kebab
 | `[grpc]`, `[tracing]` | Enabled sections are rejected with named errors; disabled sections are accepted. |
 | `[dump]`, `[[logging]]` | Accepted. |
 | `[pprof]` | Disabled accepted; `enabled = true` rejected (`[prometheus]` may reuse its listen address, default `127.0.0.1:7007`). |
-| `[prometheus]` | `enabled = true` serves `/metrics` on `listen` (defaults to `[pprof].listen`); `endpoint`, `labels` validated. Built-in `/health`, `/healthz`, and ClickHouse-backed `/readyz` are always present. |
+| `[prometheus]` | `enabled = true` serves `/metrics` on `listen` (defaults to `[pprof].listen`); `endpoint`, `labels` validated. Built-in `/health`, `/healthz`, and write-aware `/readyz` are always present. |
 | `[clickhouse]` | Connection mapping: `url` (plain `http://`), `database`, `table`, optional `user`/`password`, `batch-size`, `flush-interval`, `timeout`, `connect-retries`, `connect-retry-interval`, `ttl`, `auto-migrate`. Env overrides: `GO_CARBON_CLICKHOUSE_*` first, then `CLICKHOUSE_URL`, `CLICKHOUSE_DATABASE`, `CLICKHOUSE_TABLE`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`. |
 | Unknown TOML keys/flags | Rejected with a named error (TOML path or flag name). |
 
 The starter `signals/config-valid/go-carbon.conf` is accepted unmodified; `signals/config-invalid/go-carbon.conf` is rejected with `support only` and `write-strategy`. Relative `schemas-file`/`aggregation-file` paths resolve from the process working directory, matching go-carbon v0.19.1; the conformance target sets `cwd` to the signal directory.
+
+### Readiness and health
+
+`/health` and `/healthz` are process liveness probes. `/readyz` is a strict
+readiness probe: it returns `200 ready` only when the ClickHouse schema has been
+prepared after startup, the latest ClickHouse batch write succeeded (or no
+batch has failed since it last succeeded), and the configured ClickHouse table
+is still reachable. Otherwise it returns `503` with a `not ready: <reason>`
+body (`ClickHouse schema not ready`, `ClickHouse writes failing`, or
+`ClickHouse unavailable`). The Prometheus HTTP server starts before schema
+preparation so a container waiting on ClickHouse reports `503` instead of
+dropping connections or appearing healthy. Readiness recovers automatically on
+the next successful flush; no restart is required.
 
 ### ClickHouse schema
 
