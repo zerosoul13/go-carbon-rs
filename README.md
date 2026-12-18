@@ -1,6 +1,6 @@
 # go-carbon-rs
 
-> **Status: `Partial slice`** — Oracle: `go-carbon` v`0.19.1` (`9a857e8fb988b2ca75d15669d789f617ab014328`). Proof last verified `2026-12-18`. Black-box parity and golden-signal conformance pass for the ingestion slice; Lean proofs cover the contract model only, so implementation refinement is unproven and no capability is Proven drop-in.
+> **Status: `Partial slice`** — Oracle: `go-carbon` v`0.19.1` (`9a857e8fb988b2ca75d15669d789f617ab014328`). Proof last verified `2026-12-18`. Black-box parity and golden-signal conformance pass for the ingestion slice. `DROP-CFG-02` is **Proven drop-in** with a machine-checked Lean implementation-refinement proof tied to the Rust source hashes; all other Lean proofs cover the contract model only and their implementation refinement is unproven, so the component remains a Partial slice.
 
 A Rust port of the [go-carbon](https://github.com/go-graphite/go-carbon) ingestion slice with ClickHouse as the storage backend. It accepts the classic go-carbon TOML configuration and the same Carbon plaintext and pickle inputs, enforces the configured Graphite retention/future policy, writes raw rows to ClickHouse (`ReplacingMergeTree(received_at)`, `FINAL` last-write-wins), and materializes `storage-aggregation.conf` rollups into `<table>_rollups` with go-whisper aggregation and `xFilesFactor` semantics. The in-contract Black-box parity and golden-signal conformance results below pass for the ingestion slice, and the Stack repository's Lean 4 proofs check the contract model. What is **not** proved is implementation refinement (that this Rust code refines the Lean model); the Lean proofs explicitly exclude that. Not yet run against real production traffic.
 
@@ -215,10 +215,10 @@ CREATE TABLE IF NOT EXISTS graphite.metrics_rollups (
 
 ## Compatibility matrix (contract v0.2.0)
 
-Statuses use the shared vocabulary above. Model-level Lean proofs are cited as evidence
-but never satisfy **Proven drop-in** without an implementation-refinement proof; none
-exists yet, so tests are **Tested (proof pending)** and every Lean citation is marked
-"model scope only". The per-clause proof-status table is
+Statuses use the shared vocabulary above. A row is **Proven drop-in** only when it has a
+machine-checked Lean implementation-refinement proof plus passing behavioural evidence;
+`DROP-CFG-02` clears that bar. Other model-level Lean citations remain "model scope
+only" and their rows stay **Tested (proof pending)**. The per-clause proof-status table is
 [`docs/proof-status.md`](docs/proof-status.md), checked by CI; the stack-wide
 implementation-refinement definition, plan, cost and decision are in
 [graphite-rs-stack ADR 0002](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/adr/0002-lean-implementation-refinement-proof-bar.md)
@@ -240,7 +240,7 @@ and the
 | Effective retention (`DROP-STO-02`) | Yes | Enforced at ingest (`schemas.rs` / `pipeline.rs`) | Model scope only: [`ContractProofs/Functions.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Functions.lean) models `DROP-STO-02`; conformance [`out-of-retention`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/out-of-retention) | **Tested (proof pending)** |
 | Storage aggregation rollups (`DROP-STO-03`) | Yes (go-whisper archive propagation) | Materialized lower-archive rows in `<table>_rollups` (`ReplacingMergeTree(received_at)`, `ORDER BY (metric, step, timestamp)`); rules parsed from `storage-aggregation.conf` | Model scope only: [`ContractProofs/Aggregation.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Aggregation.lean) models `DROP-STO-03`; parity `storage_aggregation_rollups` in [`reports/parity-report.json`](reports/parity-report.json); unit tests cover parsing, methods, `xFilesFactor`, persisted archive state and cascade in `crates/carbon/src/aggregation.rs` and `crates/carbon/src/pipeline.rs` | **Tested (proof pending)** |
 | Reference config accepted (`DROP-CFG-01`) | Yes | Accepted; `[carbonserver]` accepted but not served | Model scope only: [`ContractProofs/Functions.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Functions.lean) models `DROP-CFG-01`; conformance [`config-valid`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/config-valid) | **Tested (proof pending)** |
-| Unsupported write strategy rejected (`DROP-CFG-02`) | Yes | Rejected with `write-strategy` and `support only` diagnostics; pure core in [`crates/config-policy/src/lib.rs`](crates/config-policy/src/lib.rs) | Model scope only: [`ContractProofs/Functions.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Functions.lean) models `DROP-CFG-02`; conformance [`config-invalid`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/config-invalid); pure-core unit tests and Charon/Aeneas translation in progress (BRO-47) | **Tested (proof pending)** |
+| Unsupported write strategy rejected (`DROP-CFG-02`) | Yes | Rejected with `write-strategy` and `support only` diagnostics; pure core in [`crates/config-policy/src/lib.rs`](crates/config-policy/src/lib.rs) | Implementation refinement: `refines_DROP_CFG_02` ([`Refinement/ConfigPolicy.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/Refinement/ConfigPolicy.lean)) using the Charon/Aeneas-generated [RustImpl/GoCarbonRs/ConfigPolicy](https://github.com/zerosoul13/graphite-rs-stack/tree/main/proofs/lean/RustImpl/GoCarbonRs/ConfigPolicy) with model theorems `model_accepted_iff`, `model_rejected_iff`; manifest [`refinement-manifest.json`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/refinement-manifest.json); conformance [`config-invalid`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/config-invalid) | **Proven drop-in** |
 | Prometheus `/metrics` contract | No (additive) | Serves `brownfield_ingest_*` names, labels and shared buckets | Additive — not oracle parity; [`scripts/metric_smoke.py`](scripts/metric_smoke.py) and [`metrics.rs`](crates/carbon/src/metrics.rs) unit tests | **Tested (proof pending)** |
 
 ## Lean 4 compatibility proofs
@@ -252,7 +252,7 @@ cd proofs/lean && lake build
 # Build completed successfully (11 jobs).
 ```
 
-`ContractProofs/Model.lean`, `ContractProofs/Functions.lean`, and `ContractProofs/Aggregation.lean` model and prove the contract clauses `DROP-ING-01/02`, `DROP-TIME-01/02/03`, `DROP-TAG-01/02`, `DROP-API-02`, `DROP-API-03/FN-07`, `DROP-VAL-01/FN-04`, `DROP-FN-01..07`, `DROP-STO-01/02/03`, `DROP-CFG-01/02` over the starter fixtures. **Not proved:** that this Rust implementation refines the Lean model (implementation refinement proofs are explicitly listed as future work in `proofs/lean/README.md`), pickle semantics beyond the suite's protocol-2 fixture, and any clause excluded by the contract. Accordingly, the banner status is **Partial slice**; tested surfaces are **Tested (proof pending)** and no row is **Proven drop-in**.
+`ContractProofs/Model.lean`, `ContractProofs/Functions.lean`, and `ContractProofs/Aggregation.lean` model and prove the contract clauses `DROP-ING-01/02`, `DROP-TIME-01/02/03`, `DROP-TAG-01/02`, `DROP-API-02`, `DROP-API-03/FN-07`, `DROP-VAL-01/FN-04`, `DROP-FN-01..07`, `DROP-STO-01/02/03`, `DROP-CFG-01/02` over the starter fixtures. `Refinement/ConfigPolicy.lean` proves `refines_DROP_CFG_02` over the full byte-string domain, linking the Charon/Aeneas-generated `RustImpl/GoCarbonRs/ConfigPolicy.check_write_strategy` to the general `DROP-CFG-02` model with Rust source SHA-256s recorded in `refinement-manifest.json`. **Not proved:** that this Rust implementation refines the Lean model for any other clause, pickle semantics beyond the suite's protocol-2 fixture, and any clause excluded by the contract. Accordingly, the banner status is **Partial slice**; `DROP-CFG-02` is **Proven drop-in** and all other tested surfaces are **Tested (proof pending)**.
 
 ## Deliberate deviations and gaps
 
@@ -262,7 +262,7 @@ cd proofs/lean && lake build
 - Carbonlink recent-point cache queries are out of scope ([ADR 0001](docs/adr/0001-carbonlink-out-of-scope.md)): no carbonlink listener is opened, and `[carbonlink] enabled = true` fails startup with the named `carbonlink.enabled` error. Dashboards read ClickHouse through `graphite-api-rs`; points become visible after the next `[clickhouse] flush-interval` flush (default 1s) or the graceful shutdown flush.
 - Stack wiring (`compose.yaml`, `docker/go-carbon-rs.Dockerfile`, `deploy/go-carbon/`) is wired in `graphite-rs-stack` and validated by static checks plus the `rust-compose` CI job; the sandbox used for this slice had no Docker/Podman runtime, so local evidence used native processes. Container build/run remains a CI obligation.
 - Prometheus metric names are the shared Brownfield contract (`brownfield_ingest_*`), not upstream go-carbon metric-name parity.
-- Implementation refinement is not Lean-proved; see above.
+- Implementation refinement is Lean-proved for `DROP-CFG-02` only; all other clauses remain model-only or tested.
 - Performance numbers are measured on a shared sandbox VM with native processes and the oracle writing Whisper vs the subject writing ClickHouse; `bench/README.md` records the sink boundary and ClickHouse `async_insert` caveat. The CI and weekly GitHub Actions workflows are configured but were not executed from this sandbox, so hosted-run calibration remains pending.
 
 ## Releasing

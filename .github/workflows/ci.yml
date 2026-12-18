@@ -64,6 +64,35 @@ jobs:
           echo "$output" | grep -qi 'support only'
           echo "config-valid accepted and config-invalid rejected with contract diagnostics"
 
+  refinement-translation:
+    name: Lean refinement translation sync
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out stack proof tooling
+        uses: actions/checkout@v4
+        with:
+          repository: zerosoul13/graphite-rs-stack
+          ref: main
+          path: stack
+          fetch-depth: 1
+      - name: Install pinned Rust nightly for Charon
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: nightly-2026-11-25
+          components: rustc-dev,llvm-tools,rust-src
+          cache: false
+      - name: Cache refinement translation toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/graphite-rs-stack/refinement
+          key: refinement-tools-${{ runner.os }}-${{ hashFiles('stack/proofs/lean/refinement-toolchain.json') }}
+      - name: Materialize pinned Charon/Aeneas
+        run: python3 stack/scripts/setup_refinement_toolchain.py --translation-only
+      - name: Verify checked-in generated Lean matches translation
+        run: python3 stack/scripts/translate_refinement.py --component-dir .
+
   metric-smoke:
     name: Prometheus metric smoke
     runs-on: ubuntu-24.04
