@@ -509,6 +509,10 @@ mod tests {
         drop(stream);
     }
 
+    fn render_metrics(metrics: &Metrics) -> String {
+        metrics.render(&std::collections::BTreeMap::new())
+    }
+
     #[test]
     fn tcp_plaintext_listener_semantics() {
         let config = test_config();
@@ -587,6 +591,67 @@ mod tests {
         receivers.stop();
         let rendered = metrics.render(&std::collections::BTreeMap::new());
         assert!(rendered.contains("brownfield_ingest_points_accepted_total 4"));
+    }
+
+    #[test]
+    fn plaintext_invalid_utf8_metric_name_is_dropped_and_counted() {
+        let config = test_config();
+        let metrics = Arc::new(Metrics::new());
+        let pipeline = test_pipeline(&config, metrics.clone());
+        let receivers = start_all(&config, pipeline.clone(), metrics.clone()).unwrap();
+        let tcp = receivers
+            .receivers()
+            .into_iter()
+            .find(|info| info.protocol == Protocol::Tcp)
+            .unwrap();
+        // DEF-007 repro from QA Report 1: raw non-UTF-8 byte in a plaintext name.
+        send_tcp(tcp.addr, b"qa.p.bad\xff 8 100\n");
+        wait_for(|| {
+            render_metrics(&metrics)
+                .contains("brownfield_ingest_points_rejected_total{reason=\"invalid_name\"} 1")
+        });
+        receivers.stop();
+        let rendered = render_metrics(&metrics);
+        assert!(
+            rendered.contains("brownfield_ingest_points_rejected_total{reason=\"invalid_name\"} 1")
+        );
+        assert!(rendered.contains("brownfield_ingest_points_rejected_total{reason=\"invalid\"} 0"));
+        assert!(rendered.contains("brownfield_ingest_points_rejected_total{reason=\"parse\"} 0"));
+        assert_eq!(pipeline.cache_len(), 0);
+        assert_eq!(metrics.cache_points(), 0);
+    }
+
+    #[test]
+    fn pickle_invalid_utf8_metric_name_is_dropped_and_counted() {
+        let config = test_config();
+        let metrics = Arc::new(Metrics::new());
+        let pipeline = test_pipeline(&config, metrics.clone());
+        let receivers = start_all(&config, pipeline.clone(), metrics.clone()).unwrap();
+        let pickle = receivers
+            .receivers()
+            .into_iter()
+            .find(|info| info.protocol == Protocol::Pickle)
+            .unwrap();
+        // Protocol-2 pickle for [(b"pk.bad\xffx", (100, 1.5))]. The decoder
+        // preserves the raw name bytes; the pipeline rejects them as UTF-8.
+        let payload = b"\x80\x02]q\x00X\x08\x00\x00\x00pk.bad\xffxq\x01KdG?\xf8\x00\x00\x00\x00\x00\x00\x86q\x02\x86q\x03a.";
+        let mut framed = Vec::new();
+        framed.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        framed.extend_from_slice(payload);
+        send_tcp(pickle.addr, &framed);
+        wait_for(|| {
+            render_metrics(&metrics)
+                .contains("brownfield_ingest_points_rejected_total{reason=\"invalid_name\"} 1")
+        });
+        receivers.stop();
+        let rendered = render_metrics(&metrics);
+        assert!(
+            rendered.contains("brownfield_ingest_points_rejected_total{reason=\"invalid_name\"} 1")
+        );
+        assert!(rendered.contains("brownfield_ingest_points_rejected_total{reason=\"invalid\"} 0"));
+        assert!(rendered.contains("brownfield_ingest_points_rejected_total{reason=\"parse\"} 0"));
+        assert_eq!(pipeline.cache_len(), 0);
+        assert_eq!(metrics.cache_points(), 0);
     }
 
     #[test]

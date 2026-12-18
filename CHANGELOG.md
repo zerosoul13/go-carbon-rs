@@ -28,6 +28,14 @@ section before tagging.
 
 ### Changed
 
+- Metric names containing invalid UTF-8 bytes are rejected and dropped as an
+  out-of-domain input (DEF-007): ClickHouse `String` columns and the Graphite
+  HTTP/JSON query API are UTF-8, so raw non-UTF-8 names are never stored even
+  though the pinned oracle writes raw-byte Whisper files. Drops are exposed by
+  the named `brownfield_ingest_points_rejected_total{reason="invalid_name"}`
+  counter instead of the generic `invalid` series, and plaintext/pickle
+  regression tests pin the behavior. NUL-byte and over-long names refused by
+  the oracle's Whisper writer remain dropped alike.
 - `/readyz` is now write-aware instead of a `SELECT 1` ping: it returns `503`
   with a reason while ClickHouse schema preparation is pending, while the last
   flush is failing (for example wrong table, permissions, or disk errors), or

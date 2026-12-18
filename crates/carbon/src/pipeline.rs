@@ -237,6 +237,11 @@ impl Pipeline {
         if count == 0 {
             return;
         }
+        // Metric names containing invalid UTF-8 bytes are rejected as an
+        // out-of-domain input (contract §6): ClickHouse String columns and the
+        // Graphite HTTP/JSON query API are UTF-8, so raw non-UTF-8 names are
+        // never stored. Dropped points are exposed by the named
+        // `invalid_name` rejection reason (DEF-007).
         let Ok(raw_name) = String::from_utf8(batch.name) else {
             self.metrics
                 .record_dropped(DropReason::InvalidName, count as u64);

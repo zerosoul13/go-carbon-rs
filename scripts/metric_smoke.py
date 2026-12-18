@@ -26,6 +26,7 @@ REQUIRED_SERIES = [
     'brownfield_ingest_points_accepted_total',
     'brownfield_ingest_points_rejected_total{reason="parse"}',
     'brownfield_ingest_points_rejected_total{reason="invalid"}',
+    'brownfield_ingest_points_rejected_total{reason="invalid_name"}',
     'brownfield_ingest_points_rejected_total{reason="retention"}',
     'brownfield_ingest_points_rejected_total{reason="queue_full"}',
     'brownfield_ingest_queue_depth',
