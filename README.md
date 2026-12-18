@@ -1,8 +1,8 @@
 # go-carbon-rs
 
-> **Status: `Partial slice`** — Oracle: `go-carbon` v`0.19.1` (`9a857e8fb988b2ca75d15669d789f617ab014328`). Proof last verified `2026-12-17`. Black-box parity and golden-signal conformance pass for the ingestion slice; Lean proofs cover the contract model only, so implementation refinement is unproven and no capability is Proven drop-in.
+> **Status: `Partial slice`** — Oracle: `go-carbon` v`0.19.1` (`9a857e8fb988b2ca75d15669d789f617ab014328`). Proof last verified `2026-12-18`. Black-box parity and golden-signal conformance pass for the ingestion slice; Lean proofs cover the contract model only, so implementation refinement is unproven and no capability is Proven drop-in.
 
-A Rust port of the [go-carbon](https://github.com/go-graphite/go-carbon) ingestion slice with ClickHouse as the storage backend. It accepts the classic go-carbon TOML configuration and the same Carbon plaintext and pickle inputs, enforces the configured Graphite retention/future policy, and writes raw rows to ClickHouse (`ReplacingMergeTree(received_at)`, `FINAL` last-write-wins). The in-contract Black-box parity and golden-signal conformance results below pass for the ingestion slice, and the Stack repository's Lean 4 proofs check the contract model. What is **not** proved is implementation refinement (that this Rust code refines the Lean model); the Lean proofs explicitly exclude that. Not yet run against real production traffic.
+A Rust port of the [go-carbon](https://github.com/go-graphite/go-carbon) ingestion slice with ClickHouse as the storage backend. It accepts the classic go-carbon TOML configuration and the same Carbon plaintext and pickle inputs, enforces the configured Graphite retention/future policy, writes raw rows to ClickHouse (`ReplacingMergeTree(received_at)`, `FINAL` last-write-wins), and materializes `storage-aggregation.conf` rollups into `<table>_rollups` with go-whisper aggregation and `xFilesFactor` semantics. The in-contract Black-box parity and golden-signal conformance results below pass for the ingestion slice, and the Stack repository's Lean 4 proofs check the contract model. What is **not** proved is implementation refinement (that this Rust code refines the Lean model); the Lean proofs explicitly exclude that. Not yet run against real production traffic.
 
 ### Proof status vocabulary
 
@@ -19,7 +19,7 @@ Shared across the Brownfield component READMEs (README Proof Wall standard, BRO-
 No row in this repository is currently **Proven drop-in** (verified 2026-12-17 for BRO-14).
 
 - Oracle pin: `go-graphite/go-carbon` **v0.19.1** (`9a857e8fb988b2ca75d15669d789f617ab014328`)
-- Contract: [Drop-in compatibility contract v0.1.0](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md) (approved on BRO-1)
+- Contract: [Drop-in compatibility contract v0.2.0](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md) (v0.1.0 approved on BRO-1; v0.2.0 adds `DROP-STO-03` for BRO-30)
 - Golden-signal suite and stack: [zerosoul13/graphite-rs-stack](https://github.com/zerosoul13/graphite-rs-stack)
 
 ## Verified Drop-in Coverage
@@ -27,9 +27,8 @@ No row in this repository is currently **Proven drop-in** (verified 2026-12-17 f
 The north star for the modernization is **Verified Drop-in Coverage (VDC)**: the
 weighted share of catalogued, in-scope capabilities that are Proven drop-in.
 This repository is the **cache** component of that score. **Baseline
-(2026-12-17): 0.0%** — 0 proven of 15 in-scope cache capabilities (8 tested,
-7 gap; 2 out-of-scope excluded). A capability counts only when it is
-implemented, parity-tested, Lean-proven and README-visible; nothing clears the
+(2026-12-17): 0.0%** — 0 proven of 15 in-scope cache capabilities; after
+BRO-30 that is 9 tested, 6 gap, 2 out-of-scope excluded. A capability counts only when it isimplemented, parity-tested, Lean-proven and README-visible; nothing clears the
 Lean-proof gate yet.
 
 See the [scorecard definition and movement rules](https://github.com/zerosoul13/carbon-relay-rs/blob/main/docs/scorecard/README.md)
@@ -76,13 +75,12 @@ target/debug/go-carbon-parity \
 
 Latest recorded run (commit recorded with `reports/parity-report.json`):
 
-- **9/9 in-contract scenarios pass**, **4 documented deliberate differences**, **0 unexpected differences**.
-- In-contract: TCP/UDP plaintext, alignment/duplicates, future timestamp storage, pickle protocols 0–5, multi-series/merge, string/skip handling, tag normalization, invalid inputs and retention drops.
+- **10/10 in-contract scenarios pass**, **3 documented deliberate differences**, **0 unexpected differences**.
+- In-contract: TCP/UDP plaintext, alignment/duplicates, future timestamp storage, pickle protocols 0–5, multi-series/merge, string/skip handling, tag normalization, invalid inputs and retention drops, and `storage_aggregation_rollups` (`storage-aggregation.conf` methods, `xFilesFactor`, raw rows, and materialized lower-archive rollups compared with the oracle's Whisper archives).
 - Deliberate differences (all documented in the report):
   1. `pickle_negative_integer_value` — upstream `og-rek` decodes pickle `BININT -1` as `4294967295`; this port preserves `-1`.
   2. `pickle_negative_timestamp` — upstream wraps a negative timestamp to `uint32` and creates an empty Whisper file; this port rejects the frame and stores nothing.
   3. `retention_boundary_upstream_quirk` — upstream `go-whisper` drops a whole batch when the oldest point is out of retention; this port keeps the in-retention points (for example, the new point survives).
-  4. `multi_archive_rollups` — upstream Whisper propagates lower-archive rollups; ClickHouse stores raw aligned rows only.
 
 ### Golden-signal conformance (run from `graphite-rs-stack`)
 
@@ -169,7 +167,7 @@ Existing go-carbon TOML sections are parsed with `deny_unknown_fields` and kebab
 | Section / option | Behavior |
 | --- | --- |
 | `[common]` | Accepted. `metric-endpoint = ""` or `"local"` only; built-in metrics are served by `[prometheus]`. |
-| `[whisper]` | Accepted as configuration compatibility (`data-dir`, `schemas-file`, `aggregation-file`, `workers`, `enabled`, `hash-filenames`, …). `schemas-file` and `aggregation-file` are validated; rollups are not applied. `enabled = false`, `quotas-file`, `compressed = true`, and `online-migration = true` are rejected with named errors. |
+| `[whisper]` | Accepted as configuration compatibility (`data-dir`, `schemas-file`, `aggregation-file`, `workers`, `enabled`, `hash-filenames`, …). `schemas-file` is loaded and `aggregation-file` is parsed and applied to multi-archive rollups (`average`/`avg`, `sum`, `min`, `max`, `last`, `xFilesFactor`, and per-metric regex rules in file order); an empty `aggregation-file` uses the go-carbon default `average`/`0.5`. `enabled = false`, `quotas-file`, `compressed = true`, and `online-migration = true` are rejected with named errors; `xffMigration`/`aggregationMethodMigration` keys are accepted but only affect the rejected online migration path. |
 | `[cache]` | `write-strategy = "max"`, `"sorted"`, or `"noop"`; other values are rejected with a diagnostic containing `write-strategy` and `support only`. `bloom-size` other than 0 is rejected. |
 | `[tcp]`, `[udp]`, `[pickle]`, `[[receiver.*]]` | Listeners with go-carbon framing semantics. `tcp.compression` and non-TCP/UDP/pickle receiver protocols are rejected by name. |
 | `[tags]` | Accepted; tagged metric normalization is applied when `enabled = true` (canonical key ordering, last duplicate wins, invalid segments rejected). `tagdb-*` listener settings are validated but no tagdb sync is performed. |
@@ -199,9 +197,23 @@ CREATE TABLE IF NOT EXISTS graphite.metrics (
   ORDER BY (metric, timestamp)
 ```
 
-`FINAL` reads observe the last write for each `(metric, timestamp)`. `[clickhouse] ttl` applies an optional physical TTL; effective retention is enforced at ingest from `storage-schemas.conf` (for the starter `60s:24h` schema, points older than 24 hours are dropped, matching the contract's `DROP-TIME-02`), so it does not depend on asynchronous ClickHouse TTL cleanup.
+`FINAL` reads observe the last write for each `(metric, timestamp)`. `auto-migrate = true` also creates the materialized rollup table (`DROP-STO-03`):
 
-## Compatibility matrix (contract v0.1.0)
+```sql
+CREATE TABLE IF NOT EXISTS graphite.metrics_rollups (
+    metric String,
+    step UInt32,
+    timestamp DateTime('UTC'),
+    value Float64,
+    received_at DateTime64(3, 'UTC') DEFAULT now64(3)
+) ENGINE = ReplacingMergeTree(received_at)
+  PARTITION BY toYYYYMM(timestamp)
+  ORDER BY (metric, step, timestamp)
+```
+
+**Rollup decision: materialized, not query-time only.** go-carbon-rs applies `storage-aggregation.conf` at flush time and writes lower-archive rows into `<table>_rollups` keyed by `(metric, step, timestamp)`, where `step` is the archive's `seconds_per_point`. Raw rows remain in `<table>` and the contract's `DROP-STO-01` assertion is unchanged. The implementation mirrors go-whisper propagation: for each lower interval touched by a write, it reads the higher archive's persisted points plus the current batch, checks `float32(known) / float32(lower_step / higher_step) >= xFilesFactor`, applies the configured method in ascending timestamp order, cascades when at least one interval propagates, and leaves existing lower-archive values untouched when the threshold fails. Reading the higher archive state from ClickHouse makes a bucket that spans flushes match the oracle; query-time aggregation over the raw rows of the next finer archive and these materialized rows must produce the same value for complete intervals. `[clickhouse] ttl` applies an optional physical TTL to both tables; effective retention is enforced at ingest from `storage-schemas.conf` (for the starter `60s:24h` schema, points older than 24 hours are dropped, matching the contract's `DROP-TIME-02`), so it does not depend on asynchronous ClickHouse TTL cleanup.
+
+## Compatibility matrix (contract v0.2.0)
 
 Statuses use the shared vocabulary above. Model-level Lean proofs are cited as evidence
 but never satisfy **Proven drop-in** without an implementation-refinement proof; none
@@ -226,6 +238,7 @@ and the
 | Carbonlink recent-point cache queries (`cache.carbonlink`) | Yes (pickle-framed TCP cache server, reference port 7002) | Not served; `[carbonlink] enabled = true` rejected at startup with named `carbonlink.enabled` error | [ADR 0001](docs/adr/0001-carbonlink-out-of-scope.md); [contract §6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions); recent points are read by `graphite-api-rs` directly from ClickHouse, with visibility bounded by `[clickhouse] flush-interval` (default 1s) | **Out of scope** |
 | Raw ClickHouse rows and duplicate collapse (`DROP-STO-01`) | Yes (contract storage assertion) | `ReplacingMergeTree(received_at)` with `FINAL` last-write-wins | Model scope only: [`ContractProofs/Functions.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Functions.lean) models `DROP-STO-01`; conformance [`clickhouse-stored-values`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/clickhouse-stored-values) | **Tested (proof pending)** |
 | Effective retention (`DROP-STO-02`) | Yes | Enforced at ingest (`schemas.rs` / `pipeline.rs`) | Model scope only: [`ContractProofs/Functions.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Functions.lean) models `DROP-STO-02`; conformance [`out-of-retention`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/out-of-retention) | **Tested (proof pending)** |
+| Storage aggregation rollups (`DROP-STO-03`) | Yes (go-whisper archive propagation) | Materialized lower-archive rows in `<table>_rollups` (`ReplacingMergeTree(received_at)`, `ORDER BY (metric, step, timestamp)`); rules parsed from `storage-aggregation.conf` | Model scope only: [`ContractProofs/Aggregation.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Aggregation.lean) models `DROP-STO-03`; parity `storage_aggregation_rollups` in [`reports/parity-report.json`](reports/parity-report.json); unit tests cover parsing, methods, `xFilesFactor`, persisted archive state and cascade in `crates/carbon/src/aggregation.rs` and `crates/carbon/src/pipeline.rs` | **Tested (proof pending)** |
 | Reference config accepted (`DROP-CFG-01`) | Yes | Accepted; `[carbonserver]` accepted but not served | Model scope only: [`ContractProofs/Functions.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Functions.lean) models `DROP-CFG-01`; conformance [`config-valid`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/config-valid) | **Tested (proof pending)** |
 | Unsupported write strategy rejected (`DROP-CFG-02`) | Yes | Rejected with `write-strategy` and `support only` diagnostics | Model scope only: [`ContractProofs/Functions.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Functions.lean) models `DROP-CFG-02`; conformance [`config-invalid`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/config-invalid) | **Tested (proof pending)** |
 | Prometheus `/metrics` contract | No (additive) | Serves `brownfield_ingest_*` names, labels and shared buckets | Additive — not oracle parity; [`scripts/metric_smoke.py`](scripts/metric_smoke.py) and [`metrics.rs`](crates/carbon/src/metrics.rs) unit tests | **Tested (proof pending)** |
@@ -236,18 +249,17 @@ Checked in `graphite-rs-stack/proofs/lean`:
 
 ```bash
 cd proofs/lean && lake build
-# Build completed successfully (9 jobs).
+# Build completed successfully (11 jobs).
 ```
 
-`ContractProofs/Model.lean` and `ContractProofs/Functions.lean` model and prove the contract clauses `DROP-ING-01/02`, `DROP-TIME-01/02/03`, `DROP-TAG-01/02`, `DROP-API-02`, `DROP-API-03/FN-07`, `DROP-VAL-01/FN-04`, `DROP-FN-01..07`, `DROP-STO-01/02`, `DROP-CFG-01/02` over the starter fixtures. **Not proved:** that this Rust implementation refines the Lean model (implementation refinement proofs are explicitly listed as future work in `proofs/lean/README.md`), pickle semantics beyond the suite's protocol-2 fixture, and any clause excluded by the contract. Accordingly, the banner status is **Partial slice**; tested surfaces are **Tested (proof pending)** and no row is **Proven drop-in**.
+`ContractProofs/Model.lean`, `ContractProofs/Functions.lean`, and `ContractProofs/Aggregation.lean` model and prove the contract clauses `DROP-ING-01/02`, `DROP-TIME-01/02/03`, `DROP-TAG-01/02`, `DROP-API-02`, `DROP-API-03/FN-07`, `DROP-VAL-01/FN-04`, `DROP-FN-01..07`, `DROP-STO-01/02/03`, `DROP-CFG-01/02` over the starter fixtures. **Not proved:** that this Rust implementation refines the Lean model (implementation refinement proofs are explicitly listed as future work in `proofs/lean/README.md`), pickle semantics beyond the suite's protocol-2 fixture, and any clause excluded by the contract. Accordingly, the banner status is **Partial slice**; tested surfaces are **Tested (proof pending)** and no row is **Proven drop-in**.
 
 ## Deliberate deviations and gaps
 
 - Pickle negative integer and negative timestamp handling differ from upstream as listed above (deliberate; not defects copied from upstream).
-- Physical Whisper rollups / multi-archive aggregation are not implemented; ClickHouse stores raw aligned rows and query-time functions operate on them.
+- Rollups are materialized in `<table>_rollups` rather than physical Whisper archive files; `storage-aggregation.conf` is applied for multi-archive schemas. Online migration and Whisper file layout are not implemented (online migration is rejected at config validation).
 - `[carbonserver]` is accepted from the starter config but not served; Graphite HTTP APIs belong to `graphite-api` (BRO-4).
 - Carbonlink recent-point cache queries are out of scope ([ADR 0001](docs/adr/0001-carbonlink-out-of-scope.md)): no carbonlink listener is opened, and `[carbonlink] enabled = true` fails startup with the named `carbonlink.enabled` error. Dashboards read ClickHouse through `graphite-api-rs`; points become visible after the next `[clickhouse] flush-interval` flush (default 1s) or the graceful shutdown flush.
-- `[whisper] aggregation-file` is parsed and validated, not applied.
 - Stack wiring (`compose.yaml`, `docker/go-carbon-rs.Dockerfile`, `deploy/go-carbon/`) is wired in `graphite-rs-stack` and validated by static checks plus the `rust-compose` CI job; the sandbox used for this slice had no Docker/Podman runtime, so local evidence used native processes. Container build/run remains a CI obligation.
 - Prometheus metric names are the shared Brownfield contract (`brownfield_ingest_*`), not upstream go-carbon metric-name parity.
 - Implementation refinement is not Lean-proved; see above.

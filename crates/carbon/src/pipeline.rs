@@ -1,15 +1,16 @@
 //! In-memory cache, tag normalization, schema matching, retention, alignment, and ClickHouse batching.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::clickhouse::{ClickHouseClient, Row};
+use crate::aggregation::AggregationRule;
+use crate::clickhouse::{ClickHouseClient, RollupRow, Row};
 use crate::config::Config;
 use crate::metrics::{DropReason, Metrics, Protocol};
-use crate::schemas::{Schema, Schemas, go_mod};
+use crate::schemas::{Schema, SchemaSet, go_mod};
 use crate::tags;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,7 +53,7 @@ struct CacheState {
 
 pub struct Pipeline {
     config: PipelineConfig,
-    schemas: Schemas,
+    schemas: SchemaSet,
     clickhouse: ClickHouseClient,
     metrics: Arc<Metrics>,
     cache: Mutex<CacheState>,
@@ -73,7 +74,7 @@ pub struct AlignResult {
 impl Pipeline {
     pub fn new(
         config: &Config,
-        schemas: Schemas,
+        schemas: SchemaSet,
         metrics: Arc<Metrics>,
     ) -> Result<Arc<Self>, String> {
         let write_strategy = match config.cache.write_strategy.as_str() {
@@ -126,6 +127,15 @@ impl Pipeline {
             self.clickhouse.migrate(self.config.ttl)
         } else {
             self.clickhouse.verify_table()?;
+            if self
+                .schemas
+                .schemas
+                .list
+                .iter()
+                .any(|schema| schema.retentions.len() > 1)
+            {
+                self.clickhouse.verify_rollups_table()?;
+            }
             Ok(Vec::new())
         }
     }
@@ -252,6 +262,7 @@ impl Pipeline {
         let mut outcome = FlushOutcome::default();
         loop {
             let mut rows: Vec<Row> = Vec::new();
+            let mut rollup_rows: Vec<RollupRow> = Vec::new();
             let mut winners: BTreeMap<String, Vec<Point>> = BTreeMap::new();
             let mut cycle_popped = 0usize;
             let mut cycle_dropped = 0usize;
@@ -262,26 +273,38 @@ impl Pipeline {
                     break;
                 };
                 cycle_popped += points.len();
-                let Some(schema) = self.schemas.match_metric(&name) else {
+                let Some(schema) = self.schemas.schemas.match_metric(&name).cloned() else {
                     self.metrics
                         .record_dropped(DropReason::NoSchema, points.len() as u64);
                     cycle_dropped += points.len();
                     cycle_resolved += points.len();
                     continue;
                 };
-                let aligned = align_points(schema, &points, now);
+                let aligned = align_points_by_archive(&schema, &points, now);
                 let dropped_here: usize =
                     aligned.dropped.values().map(|count| *count as usize).sum();
-                for (reason, count) in aligned.dropped {
-                    self.metrics.record_dropped(reason, count);
+                for (reason, count) in &aligned.dropped {
+                    self.metrics.record_dropped(*reason, *count);
                 }
-                let kept = aligned.rows.len();
+                let kept: usize = aligned.archives.iter().map(Vec::len).sum();
                 let duplicates = points.len().saturating_sub(dropped_here + kept);
                 cycle_dropped += dropped_here;
                 cycle_resolved += dropped_here + duplicates;
-                for (timestamp, raw_point) in aligned.rows {
-                    rows.push(Row::new(name.clone(), timestamp, raw_point.value));
-                    winners.entry(name.clone()).or_default().push(raw_point);
+                for archive_rows in &aligned.archives {
+                    for (timestamp, raw_point) in archive_rows {
+                        rows.push(Row::new(name.clone(), *timestamp, raw_point.value));
+                        winners.entry(name.clone()).or_default().push(*raw_point);
+                    }
+                }
+                if schema.retentions.len() > 1 {
+                    let rule = self.schemas.aggregations.match_metric(&name).clone();
+                    match self.compute_series_rollups(&name, &schema, &rule, &aligned, now) {
+                        Ok(computed) => rollup_rows.extend(computed),
+                        Err(error) => {
+                            self.requeue(winners);
+                            return Err(error);
+                        }
+                    }
                 }
             }
 
@@ -306,6 +329,14 @@ impl Pipeline {
             let started = Instant::now();
             match self.clickhouse.insert_rows(&rows) {
                 Ok((_, bytes)) => {
+                    if !rollup_rows.is_empty()
+                        && let Err(error) = self.clickhouse.insert_rollup_rows(&rollup_rows)
+                    {
+                        let elapsed = started.elapsed();
+                        self.metrics.record_flush_error(elapsed);
+                        self.requeue(winners);
+                        return Err(error);
+                    }
                     let elapsed = started.elapsed();
                     self.metrics
                         .record_flush_success(rows.len() as u64, bytes as u64, elapsed);
@@ -325,6 +356,43 @@ impl Pipeline {
             }
         }
         Ok(outcome)
+    }
+
+    fn compute_series_rollups(
+        &self,
+        name: &str,
+        schema: &Schema,
+        rule: &AggregationRule,
+        aligned: &AlignedArchives,
+        now: i64,
+    ) -> Result<Vec<RollupRow>, String> {
+        let clickhouse = &self.clickhouse;
+        let mut read_archive = |archive_index: usize, from: i64, until: i64| {
+            if archive_index == 0 {
+                let rows = clickhouse.query_metric_rows(name, from, until)?;
+                Ok(rows
+                    .into_iter()
+                    .filter(|(timestamp, _, _)| {
+                        schema.archive_index_for(i64::from(*timestamp), now) == Some(0)
+                    })
+                    .map(|(timestamp, value, _)| (timestamp, value))
+                    .collect())
+            } else {
+                let step = u32::try_from(schema.retentions[archive_index].seconds_per_point)
+                    .map_err(|_| {
+                        format!(
+                            "archive {archive_index} step does not fit u32: {}",
+                            schema.retentions[archive_index].seconds_per_point
+                        )
+                    })?;
+                let rows = clickhouse.query_rollup_rows(name, step, from, until)?;
+                Ok(rows
+                    .into_iter()
+                    .map(|(timestamp, value, _)| (timestamp, value))
+                    .collect())
+            }
+        };
+        compute_rollups(name, schema, rule, aligned, now, &mut read_archive)
     }
 
     /// Clears any remaining cache entries after shutdown retries are exhausted.
@@ -347,19 +415,26 @@ fn lock_cache(cache: &Mutex<CacheState>) -> std::sync::MutexGuard<'_, CacheState
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-pub fn align_points(schema: &Schema, points: &[Point], now: i64) -> AlignResult {
-    let mut winners: BTreeMap<u32, (i64, usize, Point)> = BTreeMap::new();
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct AlignedArchives {
+    pub archives: Vec<Vec<(u32, Point)>>,
+    pub dropped: BTreeMap<DropReason, u64>,
+}
+
+pub fn align_points_by_archive(schema: &Schema, points: &[Point], now: i64) -> AlignedArchives {
+    let mut winners: Vec<BTreeMap<u32, (i64, usize, Point)>> =
+        vec![BTreeMap::new(); schema.retentions.len()];
     let mut dropped: BTreeMap<DropReason, u64> = BTreeMap::new();
     for (sequence, point) in points.iter().copied().enumerate() {
         if !(0..=i64::from(u32::MAX)).contains(&point.timestamp) {
             *dropped.entry(DropReason::TimestampRange).or_insert(0) += 1;
             continue;
         }
-        let Some(archive) = schema.archive_for(point.timestamp, now) else {
+        let Some(archive_index) = schema.archive_index_for(point.timestamp, now) else {
             *dropped.entry(DropReason::Retention).or_insert(0) += 1;
             continue;
         };
-        let step = archive.seconds_per_point;
+        let step = schema.retentions[archive_index].seconds_per_point;
         if step <= 0 {
             *dropped.entry(DropReason::Retention).or_insert(0) += 1;
             continue;
@@ -370,21 +445,158 @@ pub fn align_points(schema: &Schema, points: &[Point], now: i64) -> AlignResult 
             continue;
         };
         let order = (point.timestamp, sequence);
-        match winners.get(&timestamp) {
+        let target = &mut winners[archive_index];
+        match target.get(&timestamp) {
             Some((existing_timestamp, existing_sequence, _))
                 if (*existing_timestamp, *existing_sequence) > order => {}
             _ => {
-                winners.insert(timestamp, (point.timestamp, sequence, point));
+                target.insert(timestamp, (point.timestamp, sequence, point));
             }
         }
     }
+    let archives = winners
+        .into_iter()
+        .map(|archive| {
+            archive
+                .into_iter()
+                .map(|(timestamp, (_, _, point))| (timestamp, point))
+                .collect()
+        })
+        .collect();
+    AlignedArchives { archives, dropped }
+}
+
+pub fn align_points(schema: &Schema, points: &[Point], now: i64) -> AlignResult {
+    let aligned = align_points_by_archive(schema, points, now);
+    let mut rows: Vec<(u32, Point)> = aligned
+        .archives
+        .into_iter()
+        .flat_map(|archive| archive.into_iter())
+        .collect();
+    rows.sort_by_key(|(timestamp, _)| *timestamp);
     AlignResult {
-        rows: winners
-            .into_iter()
-            .map(|(timestamp, (_, _, point))| (timestamp, point))
-            .collect(),
-        dropped,
+        rows,
+        dropped: aligned.dropped,
     }
+}
+
+fn propagate_interval(
+    rule: &AggregationRule,
+    higher_step: i64,
+    lower_step: i64,
+    lower_start: i64,
+    higher_state: &BTreeMap<u32, f64>,
+) -> Option<f64> {
+    if higher_step <= 0 || lower_step <= 0 || lower_step % higher_step != 0 {
+        return None;
+    }
+    let higher_points = lower_step / higher_step;
+    if higher_points <= 0 {
+        return None;
+    }
+    let mut known_values = Vec::with_capacity(higher_points as usize);
+    for slot in 0..higher_points {
+        let timestamp = lower_start.checked_add(slot * higher_step)?;
+        let timestamp = u32::try_from(timestamp).ok()?;
+        if let Some(value) = higher_state.get(&timestamp) {
+            known_values.push(*value);
+        }
+    }
+    if known_values.is_empty() {
+        return None;
+    }
+    let known_percent = known_values.len() as f32 / higher_points as f32;
+    if known_percent < rule.x_files_factor {
+        return None;
+    }
+    Some(rule.method.aggregate(&known_values))
+}
+
+/// Applies go-whisper's multi-archive propagation for the points aligned in
+/// one flush. `read_archive(archive_index, from, until)` reads persisted state
+/// for an archive; writes from this flush are layered on top in order.
+pub fn compute_rollups<F>(
+    name: &str,
+    schema: &Schema,
+    rule: &AggregationRule,
+    aligned: &AlignedArchives,
+    _now: i64,
+    read_archive: &mut F,
+) -> Result<Vec<RollupRow>, String>
+where
+    F: FnMut(usize, i64, i64) -> Result<Vec<(u32, f64)>, String>,
+{
+    let archive_count = schema.retentions.len();
+    if archive_count <= 1 {
+        return Ok(Vec::new());
+    }
+    let mut overlay: Vec<BTreeMap<u32, f64>> = vec![BTreeMap::new(); archive_count];
+    for (archive_index, rows) in aligned.archives.iter().enumerate() {
+        for (timestamp, point) in rows {
+            overlay[archive_index].insert(*timestamp, point.value);
+        }
+        if rows.is_empty() {
+            continue;
+        }
+        let mut higher = archive_index;
+        for lower in (archive_index + 1)..archive_count {
+            let higher_step = schema.retentions[higher].seconds_per_point;
+            let lower_step = schema.retentions[lower].seconds_per_point;
+            let mut seen: BTreeSet<i64> = BTreeSet::new();
+            let mut propagated_any = false;
+            for (timestamp, _) in rows {
+                let timestamp = i64::from(*timestamp);
+                let lower_start = timestamp - go_mod(timestamp, lower_step);
+                if !seen.insert(lower_start) {
+                    continue;
+                }
+                let persisted = read_archive(higher, lower_start, lower_start + lower_step)?;
+                let mut state: BTreeMap<u32, f64> = persisted
+                    .into_iter()
+                    .filter(|(ts, _)| {
+                        let ts = i64::from(*ts);
+                        ts >= lower_start && ts < lower_start + lower_step
+                    })
+                    .collect();
+                for (ts, value) in &overlay[higher] {
+                    let ts_i64 = i64::from(*ts);
+                    if ts_i64 >= lower_start && ts_i64 < lower_start + lower_step {
+                        state.insert(*ts, *value);
+                    }
+                }
+                if let Some(value) =
+                    propagate_interval(rule, higher_step, lower_step, lower_start, &state)
+                    && let Ok(lower_start_u32) = u32::try_from(lower_start)
+                {
+                    overlay[lower].insert(lower_start_u32, value);
+                    propagated_any = true;
+                }
+            }
+            if !propagated_any {
+                break;
+            }
+            higher = lower;
+        }
+    }
+    let mut rows = Vec::new();
+    for (archive_index, values) in overlay.iter().enumerate().skip(1) {
+        let step =
+            u32::try_from(schema.retentions[archive_index].seconds_per_point).map_err(|_| {
+                format!(
+                    "archive step does not fit u32: {}",
+                    schema.retentions[archive_index].seconds_per_point
+                )
+            })?;
+        for (timestamp, value) in values {
+            rows.push(RollupRow::new(name.to_string(), step, *timestamp, *value));
+        }
+    }
+    rows.sort_by(|left, right| {
+        left.step
+            .cmp(&right.step)
+            .then(left.timestamp.cmp(&right.timestamp))
+    });
+    Ok(rows)
 }
 
 pub fn unix_now() -> i64 {
@@ -413,7 +625,8 @@ pub fn spawn_persister(pipeline: Arc<Pipeline>, stop: Arc<AtomicBool>) -> thread
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::schemas::Retention;
+    use crate::aggregation::{AggregationMethod, Aggregations};
+    use crate::schemas::{Retention, Schemas};
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::atomic::AtomicUsize;
@@ -585,7 +798,10 @@ mod tests {
     }
 
     fn test_pipeline(config: Config, metrics: Arc<Metrics>) -> Arc<Pipeline> {
-        let schemas = Schemas::parse("[default]\npattern = .*\nretentions = 60s:3600s\n").unwrap();
+        let schemas = SchemaSet {
+            schemas: Schemas::parse("[default]\npattern = .*\nretentions = 60s:3600s\n").unwrap(),
+            aggregations: Aggregations::default(),
+        };
         Pipeline::new(&config, schemas, metrics).unwrap()
     }
 
@@ -670,5 +886,205 @@ mod tests {
         let rendered = metrics.render(&BTreeMap::new());
         assert!(rendered.contains("brownfield_ingest_queue_depth 0"));
         assert!(rendered.contains("brownfield_ingest_clickhouse_batches_written_total 1"));
+    }
+    fn aggregation_rule(method: AggregationMethod, xff: f32) -> AggregationRule {
+        AggregationRule {
+            name: "test".into(),
+            pattern_source: ".*".into(),
+            pattern: Some(regex::Regex::new(".*").unwrap()),
+            x_files_factor: xff,
+            method,
+            xff_migration: None,
+            aggregation_migration: None,
+        }
+    }
+
+    fn run_rollups(
+        schema: &Schema,
+        rule: &AggregationRule,
+        points: &[Point],
+        now: i64,
+        persisted: &BTreeMap<(usize, u32), f64>,
+    ) -> Vec<RollupRow> {
+        let aligned = align_points_by_archive(schema, points, now);
+        let mut read = |archive: usize, from: i64, until: i64| {
+            Ok(persisted
+                .iter()
+                .filter(|((index, ts), _)| {
+                    *index == archive && i64::from(*ts) >= from && i64::from(*ts) < until
+                })
+                .map(|((_, ts), value)| (*ts, *value))
+                .collect())
+        };
+        compute_rollups("multi.test", schema, rule, &aligned, now, &mut read).unwrap()
+    }
+
+    fn bucket_points(now: i64, count: usize) -> Vec<Point> {
+        (0..count)
+            .map(|index| Point {
+                timestamp: now - 300 + 60 * index as i64,
+                value: 10.0 * (index as f64 + 1.0),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn materializes_default_average_rollup_like_go_whisper() {
+        let schema = schema(&[(60, 60), (300, 288)]);
+        let now = 100_200;
+        let rule = aggregation_rule(AggregationMethod::Average, 0.5);
+        let rows = run_rollups(
+            &schema,
+            &rule,
+            &bucket_points(now, 5),
+            now,
+            &BTreeMap::new(),
+        );
+        assert_eq!(
+            rows,
+            vec![RollupRow::new("multi.test".into(), 300, 99_900, 30.0)]
+        );
+    }
+
+    #[test]
+    fn applies_each_aggregation_method() {
+        let schema = schema(&[(60, 60), (300, 288)]);
+        let now = 100_200;
+        let points = bucket_points(now, 5);
+        for (method, expected) in [
+            (AggregationMethod::Average, 30.0),
+            (AggregationMethod::Sum, 150.0),
+            (AggregationMethod::Last, 50.0),
+            (AggregationMethod::Max, 50.0),
+            (AggregationMethod::Min, 10.0),
+        ] {
+            let rows = run_rollups(
+                &schema,
+                &aggregation_rule(method, 0.5),
+                &points,
+                now,
+                &BTreeMap::new(),
+            );
+            assert_eq!(rows.len(), 1, "{method:?}");
+            assert_eq!(rows[0].step, 300);
+            assert_eq!(rows[0].timestamp, 99_900);
+            assert_eq!(rows[0].value, expected, "{method:?}");
+        }
+    }
+
+    #[test]
+    fn requires_x_files_factor_at_float32_boundary() {
+        let schema = schema(&[(60, 60), (300, 288)]);
+        let now = 100_200;
+        let three_of_five: Vec<Point> = bucket_points(now, 3);
+        let rows = run_rollups(
+            &schema,
+            &aggregation_rule(AggregationMethod::Average, 0.6),
+            &three_of_five,
+            now,
+            &BTreeMap::new(),
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].value, 20.0);
+        let rows = run_rollups(
+            &schema,
+            &aggregation_rule(AggregationMethod::Average, 0.8),
+            &three_of_five,
+            now,
+            &BTreeMap::new(),
+        );
+        assert!(rows.is_empty());
+        let two_of_five: Vec<Point> = bucket_points(now, 2);
+        let rows = run_rollups(
+            &schema,
+            &aggregation_rule(AggregationMethod::Average, 0.5),
+            &two_of_five,
+            now,
+            &BTreeMap::new(),
+        );
+        assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn uses_persisted_archive_state_when_a_bucket_spans_flushes() {
+        let schema = schema(&[(60, 60), (300, 288)]);
+        let now = 100_200;
+        let rule = aggregation_rule(AggregationMethod::Average, 0.5);
+        let first = bucket_points(now, 2);
+        let first_aligned = align_points_by_archive(&schema, &first, now);
+        let mut persisted = BTreeMap::new();
+        for archive in &first_aligned.archives {
+            for (timestamp, point) in archive {
+                persisted.insert((0usize, *timestamp), point.value);
+            }
+        }
+        let rest: Vec<Point> = bucket_points(now, 5).into_iter().skip(2).collect();
+        let rows = run_rollups(&schema, &rule, &rest, now, &persisted);
+        assert_eq!(
+            rows,
+            vec![RollupRow::new("multi.test".into(), 300, 99_900, 30.0)]
+        );
+    }
+
+    #[test]
+    fn leaves_existing_lower_archive_values_alone_when_xff_fails() {
+        let schema = schema(&[(60, 60), (300, 288)]);
+        let now = 100_200;
+        let rule = aggregation_rule(AggregationMethod::Average, 0.5);
+        let mut persisted = BTreeMap::new();
+        persisted.insert((1usize, 99_900), 99.0);
+        let rows = run_rollups(&schema, &rule, &bucket_points(now, 2), now, &persisted);
+        assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn cascades_rollups_through_multiple_archives() {
+        let schema = schema(&[(60, 60), (300, 288), (3600, 720)]);
+        let now = 3_996_000;
+        let old_point = Point {
+            timestamp: now - 4_000,
+            value: 2.0,
+        };
+        let aligned = align_points_by_archive(&schema, &[old_point], now);
+        assert!(aligned.archives[0].is_empty());
+        assert_eq!(aligned.archives[1].len(), 1);
+        let direct_timestamp = aligned.archives[1][0].0;
+        let mut persisted = BTreeMap::new();
+        let hour_start = direct_timestamp as i64 - go_mod(i64::from(direct_timestamp), 3600);
+        for slot in 0..12 {
+            let timestamp = hour_start as u32 + slot * 300;
+            persisted.insert((1usize, timestamp), 2.0);
+        }
+        let rule = aggregation_rule(AggregationMethod::Average, 0.5);
+        let mut read = |archive: usize, from: i64, until: i64| {
+            Ok(persisted
+                .iter()
+                .filter(|((index, ts), _)| {
+                    *index == archive && i64::from(*ts) >= from && i64::from(*ts) < until
+                })
+                .map(|((_, ts), value)| (*ts, *value))
+                .collect())
+        };
+        let rows = compute_rollups("multi.test", &schema, &rule, &aligned, now, &mut read).unwrap();
+        let direct: Vec<&RollupRow> = rows.iter().filter(|row| row.step == 300).collect();
+        assert_eq!(
+            direct,
+            vec![&RollupRow::new(
+                "multi.test".into(),
+                300,
+                direct_timestamp,
+                2.0
+            )]
+        );
+        let cascade: Vec<&RollupRow> = rows.iter().filter(|row| row.step == 3600).collect();
+        assert_eq!(
+            cascade,
+            vec![&RollupRow::new(
+                "multi.test".into(),
+                3600,
+                hour_start as u32,
+                2.0
+            )]
+        );
     }
 }

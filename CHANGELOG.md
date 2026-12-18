@@ -8,6 +8,24 @@ section before tagging.
 
 ## [Unreleased]
 
+### Added
+
+- Apply `[whisper] aggregation-file` (`storage-aggregation.conf`) for
+  multi-archive schemas: match rules in file order, aggregate with
+  `average`/`avg`, `sum`, `min`, `max`, or `last`, enforce `xFilesFactor` at
+  go-whisper's `float32` boundary, cascade like go-whisper, and materialize
+  lower-archive rows in ClickHouse `<table>_rollups` keyed by
+  `(metric, step, timestamp)` with `ReplacingMergeTree(received_at)` and
+  `FINAL`. An empty aggregation file uses the go-carbon default
+  `average`/`0.5`; raw rows in `<table>` are unchanged.
+- Oracle parity scenario `storage_aggregation_rollups` over a
+  `storage-aggregation.conf` fixture, comparing raw and aggregated archive
+  values with go-carbon v0.19.1: 10/10 in-contract scenarios pass, 3 documented
+  deliberate differences, 0 unexpected differences.
+- Lean model `ContractProofs/Aggregation.lean` for `DROP-STO-03` aggregation
+  methods, `xFilesFactor` threshold, and cascade fixtures (model scope only;
+  implementation refinement pending).
+
 ### Changed
 
 - Documented carbonlink recent-point cache queries as out of scope
@@ -16,6 +34,9 @@ section before tagging.
   `carbonlink.enabled` error, while disabled sections remain accepted for
   reference-config compatibility. Recent points are read by `graphite-api-rs`
   directly from ClickHouse, bounded by `[clickhouse] flush-interval` (default 1s).
+- Drop-in compatibility contract bumped to v0.2.0 with the `DROP-STO-03`
+  storage-aggregation clause; the old `multi_archive_rollups` deliberate
+  difference is closed.
 
 ## [0.1.0] - 2026-12-17
 

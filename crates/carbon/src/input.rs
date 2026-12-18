@@ -475,7 +475,7 @@ fn handle_pickle_connection(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::schemas::Schemas;
+    use crate::schemas::{SchemaSet, Schemas};
     use std::io::Write;
     use std::time::Instant;
 
@@ -488,7 +488,10 @@ mod tests {
     }
 
     fn test_pipeline(config: &Config, metrics: Arc<Metrics>) -> Arc<Pipeline> {
-        let schemas = Schemas::parse("[default]\npattern = .*\nretentions = 60:60\n").unwrap();
+        let schemas = SchemaSet {
+            schemas: Schemas::parse("[default]\npattern = .*\nretentions = 60:60\n").unwrap(),
+            aggregations: crate::aggregation::Aggregations::default(),
+        };
         Pipeline::new(config, schemas, metrics).unwrap()
     }
 
