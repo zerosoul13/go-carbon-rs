@@ -28,7 +28,9 @@ The north star for the modernization is **Verified Drop-in Coverage (VDC)**: the
 weighted share of catalogued, in-scope capabilities that are Proven drop-in.
 This repository is the **cache** component of that score. **Baseline
 (2026-12-17): 0.0%** — 0 proven of 15 in-scope cache capabilities; after
-BRO-30 that is 9 tested, 6 gap, 2 out-of-scope excluded. A capability counts only when it isimplemented, parity-tested, Lean-proven and README-visible; nothing clears the
+BRO-30 that is 9 tested, 6 gap, 2 out-of-scope excluded; after BRO-48 it is 8
+tested, 1 partial (`cache.ingest.plaintext`, tracked in BRO-51), 6 gap, 2 out-of-scope
+excluded. A capability counts only when it isimplemented, parity-tested, Lean-proven and README-visible; nothing clears the
 Lean-proof gate yet.
 
 See the [scorecard definition and movement rules](https://github.com/zerosoul13/carbon-relay-rs/blob/main/docs/scorecard/README.md)
@@ -227,7 +229,7 @@ and the
 
 | Capability | Oracle (pinned version) | Rust | Evidence | Status |
 | --- | --- | --- | --- | --- |
-| Ingest plaintext records (`DROP-ING-01`) | Yes | Implemented (TCP/UDP plaintext) | Model scope only: [`ContractProofs/Model.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Model.lean) models `DROP-ING-01`; conformance signal [`plaintext-gauge`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/plaintext-gauge); parity `tcp_plaintext_values` in [`reports/parity-report.json`](reports/parity-report.json) | **Tested (proof pending)** |
+| Ingest plaintext records (`DROP-ING-01`) | Yes | Implemented (TCP/UDP plaintext) | Model scope only: [`ContractProofs/Model.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Model.lean) models `DROP-ING-01`; conformance signal [`plaintext-gauge`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/plaintext-gauge); parity `tcp_plaintext_values` in [`reports/parity-report.json`](reports/parity-report.json); BRO-48 adversarial corpus: NUL/over-long name drops now match, but metric names with empty dot segments (`a..b`) normalize via the oracle's Whisper path layout while ClickHouse stores raw names (tracked in BRO-51) | **Partial** |
 | Malformed-line isolation (`DROP-ING-02`) | Yes | Implemented | Model scope only: [`ContractProofs/Model.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Model.lean) models `DROP-ING-02`; conformance [`malformed-lines`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/malformed-lines); parity `invalid_inputs_and_retention_drops` in [`reports/parity-report.json`](reports/parity-report.json) | **Tested (proof pending)** |
 | Pickle protocol 2 ingest (`DROP-ING-03`) | Yes | Implemented; protocols 0–5 supported | Conformance [`pickle-ingest`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/pickle-ingest); parity protocols 0–5 in [`reports/parity-report.json`](reports/parity-report.json); no Lean model for pickle decoding yet | **Tested (proof pending)** |
 | Out-of-order / duplicate handling (`DROP-TIME-01`) | Yes | Implemented | Model scope only: [`ContractProofs/Model.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Model.lean) models `DROP-TIME-01`; conformance [`timestamp-duplicates`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/timestamp-duplicates); parity `tcp_alignment_and_duplicates` in [`reports/parity-report.json`](reports/parity-report.json) | **Tested (proof pending)** |

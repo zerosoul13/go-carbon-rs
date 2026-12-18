@@ -36,6 +36,7 @@ enum WriteStrategy {
 #[derive(Clone)]
 struct PipelineConfig {
     tags_enabled: bool,
+    whisper_data_dir: String,
     max_cache_size: u64,
     write_strategy: WriteStrategy,
     batch_size: usize,
@@ -91,6 +92,7 @@ impl Pipeline {
         Ok(Arc::new(Self {
             config: PipelineConfig {
                 tags_enabled: config.tags.enabled,
+                whisper_data_dir: config.whisper.data_dir.clone(),
                 max_cache_size: config.cache.max_size,
                 write_strategy,
                 batch_size: config.clickhouse.batch_size,
@@ -173,6 +175,11 @@ impl Pipeline {
                 .record_dropped(DropReason::InvalidName, count as u64);
             return;
         };
+        if raw_name.len() > MAX_METRIC_NAME_BYTES {
+            self.metrics
+                .record_dropped(DropReason::InvalidName, count as u64);
+            return;
+        }
         let name = if self.config.tags_enabled {
             match tags::normalize(&raw_name) {
                 Ok(normalized) => normalized,
@@ -185,6 +192,15 @@ impl Pipeline {
         } else {
             raw_name
         };
+        // go-carbon's Whisper persister drops names whose file path cannot be
+        // created (NUL byte, path over 4095 bytes, or a component over 255).
+        // The backend is ClickHouse here, but accepted names must match the
+        // oracle so storage and later discovery agree.
+        if !metric_path_fits(&self.config.whisper_data_dir, &name) {
+            self.metrics
+                .record_dropped(DropReason::InvalidName, count as u64);
+            return;
+        }
 
         {
             let mut cache = lock_cache(&self.cache);
@@ -597,6 +613,39 @@ where
             .then(left.timestamp.cmp(&right.timestamp))
     });
     Ok(rows)
+}
+
+/// go-carbon refuses metric names longer than 4096 bytes at cache intake.
+const MAX_METRIC_NAME_BYTES: usize = 4096;
+/// Whisper path limits enforced by go-carbon's persister
+/// (`helper.MaxWhisperPathLength` / `MaxWhisperFilenameLength`).
+const MAX_WHISPER_PATH_BYTES: usize = 4095;
+const MAX_WHISPER_FILENAME_BYTES: usize = 255;
+
+/// Whether go-carbon's Whisper persister would create a file for `metric`
+/// under `data_dir`. Tagged names use the hashed `_tagged/` path and always
+/// fit in practice; untagged names map dots to path separators and are joined
+/// with `.wsp`.
+fn metric_path_fits(data_dir: &str, metric: &str) -> bool {
+    if metric.as_bytes().contains(&0) {
+        return false;
+    }
+    if metric.contains(';') {
+        return true;
+    }
+    let components: Vec<&str> = metric.split('.').filter(|part| !part.is_empty()).collect();
+    let relative = format!("{}.wsp", components.join("/"));
+    let root = data_dir.trim_end_matches('/');
+    let full = if root.is_empty() {
+        relative
+    } else {
+        format!("{root}/{relative}")
+    };
+    if full.len() > MAX_WHISPER_PATH_BYTES {
+        return false;
+    }
+    full.split('/')
+        .all(|part| part.len() <= MAX_WHISPER_FILENAME_BYTES)
 }
 
 pub fn unix_now() -> i64 {
@@ -1086,5 +1135,28 @@ mod tests {
                 2.0
             )]
         );
+    }
+
+    #[test]
+    fn rejects_metric_names_the_oracle_store_cannot_create() {
+        let root = "/tmp/whisper";
+        assert!(metric_path_fits(root, &format!("long.{}", "x".repeat(250))));
+        assert!(metric_path_fits(root, &format!("long.{}", "x".repeat(251))));
+        assert!(!metric_path_fits(
+            root,
+            &format!("long.{}", "x".repeat(252))
+        ));
+        assert!(!metric_path_fits(
+            root,
+            &format!("long.{}", "x".repeat(255))
+        ));
+        assert!(metric_path_fits(root, "some.metric"));
+        assert!(!metric_path_fits(root, "some.metric\0x"));
+        assert!(!metric_path_fits(root, &"a".repeat(4097)));
+        assert!(metric_path_fits(root, "tagged.metric;host=web1;host=web2"));
+        assert!(metric_path_fits(
+            root,
+            &format!("a.{}", "y".repeat(255 - 4))
+        ));
     }
 }
