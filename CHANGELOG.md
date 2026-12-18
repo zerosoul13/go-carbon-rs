@@ -8,6 +8,15 @@ section before tagging.
 
 ## [Unreleased]
 
+### Changed
+
+- Documented carbonlink recent-point cache queries as out of scope
+  (`docs/adr/0001-carbonlink-out-of-scope.md`); `[carbonlink] enabled = true`
+  now fails configuration validation and startup with the named
+  `carbonlink.enabled` error, while disabled sections remain accepted for
+  reference-config compatibility. Recent points are read by `graphite-api-rs`
+  directly from ClickHouse, bounded by `[clickhouse] flush-interval` (default 1s).
+
 ## [0.1.0] - 2026-12-17
 
 ### Added
