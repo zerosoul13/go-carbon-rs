@@ -3,6 +3,7 @@
   "oracle": "v0.19.1",
   "oracle_commit": "9a857e8fb988b2ca75d15669d789f617ab014328",
   "reference_now": 1797621248,
+  "unexpected_differences": [],
   "scenarios": [
     {
       "name": "tcp_plaintext_values",
@@ -153,6 +154,199 @@
       ]
     },
     {
+      "name": "pickle_bigint_value_2p63",
+      "scope": "deliberate_difference",
+      "description": "Upstream wraps value 2**63 to int64 (-9.223372036854776e18); Rust preserves 9.223372036854776e18",
+      "expected_series": 0,
+      "oracle_series": 1,
+      "subject_series": 1,
+      "status": "documented_difference",
+      "differences": [
+        {
+          "metric": "deliberate.pk.val.pos63",
+          "kind": "oracle_subject_mismatch",
+          "expected": null,
+          "oracle": [
+            {
+              "timestamp": 1797620940,
+              "value_bits": 14114281232179134464
+            }
+          ],
+          "subject": [
+            {
+              "timestamp": 1797620940,
+              "value_bits": 4890909195324358656
+            }
+          ],
+          "counterexample": "pickle_bigint_value_2p63: metric deliberate.pk.val.pos63 differs: left=[(1797620940,0xc3e0000000000000)] right=[(1797620940,0x43e0000000000000)]"
+        }
+      ]
+    },
+    {
+      "name": "pickle_bigint_value_2p64m1",
+      "scope": "deliberate_difference",
+      "description": "Upstream truncates value 2**64-1 to int64 (-1.0); Rust preserves 1.8446744073709552e19",
+      "expected_series": 0,
+      "oracle_series": 1,
+      "subject_series": 1,
+      "status": "documented_difference",
+      "differences": [
+        {
+          "metric": "deliberate.pk.val.pos64m1",
+          "kind": "oracle_subject_mismatch",
+          "expected": null,
+          "oracle": [
+            {
+              "timestamp": 1797620940,
+              "value_bits": 13830554455654793216
+            }
+          ],
+          "subject": [
+            {
+              "timestamp": 1797620940,
+              "value_bits": 4895412794951729152
+            }
+          ],
+          "counterexample": "pickle_bigint_value_2p64m1: metric deliberate.pk.val.pos64m1 differs: left=[(1797620940,0xbff0000000000000)] right=[(1797620940,0x43f0000000000000)]"
+        }
+      ]
+    },
+    {
+      "name": "pickle_bigint_value_2p64",
+      "scope": "deliberate_difference",
+      "description": "Upstream truncates value 2**64 to int64 (0.0); Rust preserves 1.8446744073709552e19",
+      "expected_series": 0,
+      "oracle_series": 1,
+      "subject_series": 1,
+      "status": "documented_difference",
+      "differences": [
+        {
+          "metric": "deliberate.pk.val.pos64",
+          "kind": "oracle_subject_mismatch",
+          "expected": null,
+          "oracle": [
+            {
+              "timestamp": 1797620940,
+              "value_bits": 0
+            }
+          ],
+          "subject": [
+            {
+              "timestamp": 1797620940,
+              "value_bits": 4895412794951729152
+            }
+          ],
+          "counterexample": "pickle_bigint_value_2p64: metric deliberate.pk.val.pos64 differs: left=[(1797620940,0x0000000000000000)] right=[(1797620940,0x43f0000000000000)]"
+        }
+      ]
+    },
+    {
+      "name": "pickle_bigint_value_2p100",
+      "scope": "deliberate_difference",
+      "description": "Upstream truncates value 2**100 to int64 (0.0); Rust preserves 1.2676506002282294e30",
+      "expected_series": 0,
+      "oracle_series": 1,
+      "subject_series": 1,
+      "status": "documented_difference",
+      "differences": [
+        {
+          "metric": "deliberate.pk.val.pos100",
+          "kind": "oracle_subject_mismatch",
+          "expected": null,
+          "oracle": [
+            {
+              "timestamp": 1797620940,
+              "value_bits": 0
+            }
+          ],
+          "subject": [
+            {
+              "timestamp": 1797620940,
+              "value_bits": 5057542381537067008
+            }
+          ],
+          "counterexample": "pickle_bigint_value_2p100: metric deliberate.pk.val.pos100 differs: left=[(1797620940,0x0000000000000000)] right=[(1797620940,0x4630000000000000)]"
+        }
+      ]
+    },
+    {
+      "name": "pickle_bigint_value_neg2p100",
+      "scope": "deliberate_difference",
+      "description": "Upstream truncates value -2**100 to int64 (0.0); Rust preserves -1.2676506002282294e30",
+      "expected_series": 0,
+      "oracle_series": 1,
+      "subject_series": 1,
+      "status": "documented_difference",
+      "differences": [
+        {
+          "metric": "deliberate.pk.val.neg100",
+          "kind": "oracle_subject_mismatch",
+          "expected": null,
+          "oracle": [
+            {
+              "timestamp": 1797620940,
+              "value_bits": 0
+            }
+          ],
+          "subject": [
+            {
+              "timestamp": 1797620940,
+              "value_bits": 14280914418391842816
+            }
+          ],
+          "counterexample": "pickle_bigint_value_neg2p100: metric deliberate.pk.val.neg100 differs: left=[(1797620940,0x0000000000000000)] right=[(1797620940,0xc630000000000000)]"
+        }
+      ]
+    },
+    {
+      "name": "pickle_bigint_timestamp_2p64",
+      "scope": "deliberate_difference",
+      "description": "Upstream wraps timestamp 2**64 + T to in-retention int64 time and stores it; Rust rejects the frame",
+      "expected_series": 0,
+      "oracle_series": 1,
+      "subject_series": 0,
+      "status": "documented_difference",
+      "differences": [
+        {
+          "metric": "deliberate.pk.ts.huge64",
+          "kind": "oracle_subject_mismatch",
+          "expected": null,
+          "oracle": [
+            {
+              "timestamp": 1797621000,
+              "value_bits": 4616752568008179712
+            }
+          ],
+          "subject": [],
+          "counterexample": "pickle_bigint_timestamp_2p64: metric deliberate.pk.ts.huge64 differs: left=[(1797621000,0x4012000000000000)] right=[]"
+        }
+      ]
+    },
+    {
+      "name": "pickle_bigint_timestamp_2p100",
+      "scope": "deliberate_difference",
+      "description": "Upstream wraps timestamp 2**100 + T to in-retention int64 time and stores it; Rust rejects the frame",
+      "expected_series": 0,
+      "oracle_series": 1,
+      "subject_series": 0,
+      "status": "documented_difference",
+      "differences": [
+        {
+          "metric": "deliberate.pk.ts.big100",
+          "kind": "oracle_subject_mismatch",
+          "expected": null,
+          "oracle": [
+            {
+              "timestamp": 1797621000,
+              "value_bits": 4616752568008179712
+            }
+          ],
+          "subject": [],
+          "counterexample": "pickle_bigint_timestamp_2p100: metric deliberate.pk.ts.big100 differs: left=[(1797621000,0x4012000000000000)] right=[]"
+        }
+      ]
+    },
+    {
       "name": "retention_boundary_upstream_quirk",
       "scope": "deliberate_difference",
       "description": "Upstream go-whisper drops an entire batch when the oldest point is outside retention; Rust keeps in-retention points",
@@ -215,6 +409,122 @@
       "counterexample": "pickle_negative_timestamp: oracle created an empty Whisper series for deliberate.negative_timestamp, while the Rust subject produced no series or rows"
     },
     {
+      "metric": "deliberate.pk.val.pos63",
+      "kind": "oracle_subject_mismatch",
+      "expected": null,
+      "oracle": [
+        {
+          "timestamp": 1797620940,
+          "value_bits": 14114281232179134464
+        }
+      ],
+      "subject": [
+        {
+          "timestamp": 1797620940,
+          "value_bits": 4890909195324358656
+        }
+      ],
+      "counterexample": "pickle_bigint_value_2p63: metric deliberate.pk.val.pos63 differs: left=[(1797620940,0xc3e0000000000000)] right=[(1797620940,0x43e0000000000000)]"
+    },
+    {
+      "metric": "deliberate.pk.val.pos64m1",
+      "kind": "oracle_subject_mismatch",
+      "expected": null,
+      "oracle": [
+        {
+          "timestamp": 1797620940,
+          "value_bits": 13830554455654793216
+        }
+      ],
+      "subject": [
+        {
+          "timestamp": 1797620940,
+          "value_bits": 4895412794951729152
+        }
+      ],
+      "counterexample": "pickle_bigint_value_2p64m1: metric deliberate.pk.val.pos64m1 differs: left=[(1797620940,0xbff0000000000000)] right=[(1797620940,0x43f0000000000000)]"
+    },
+    {
+      "metric": "deliberate.pk.val.pos64",
+      "kind": "oracle_subject_mismatch",
+      "expected": null,
+      "oracle": [
+        {
+          "timestamp": 1797620940,
+          "value_bits": 0
+        }
+      ],
+      "subject": [
+        {
+          "timestamp": 1797620940,
+          "value_bits": 4895412794951729152
+        }
+      ],
+      "counterexample": "pickle_bigint_value_2p64: metric deliberate.pk.val.pos64 differs: left=[(1797620940,0x0000000000000000)] right=[(1797620940,0x43f0000000000000)]"
+    },
+    {
+      "metric": "deliberate.pk.val.pos100",
+      "kind": "oracle_subject_mismatch",
+      "expected": null,
+      "oracle": [
+        {
+          "timestamp": 1797620940,
+          "value_bits": 0
+        }
+      ],
+      "subject": [
+        {
+          "timestamp": 1797620940,
+          "value_bits": 5057542381537067008
+        }
+      ],
+      "counterexample": "pickle_bigint_value_2p100: metric deliberate.pk.val.pos100 differs: left=[(1797620940,0x0000000000000000)] right=[(1797620940,0x4630000000000000)]"
+    },
+    {
+      "metric": "deliberate.pk.val.neg100",
+      "kind": "oracle_subject_mismatch",
+      "expected": null,
+      "oracle": [
+        {
+          "timestamp": 1797620940,
+          "value_bits": 0
+        }
+      ],
+      "subject": [
+        {
+          "timestamp": 1797620940,
+          "value_bits": 14280914418391842816
+        }
+      ],
+      "counterexample": "pickle_bigint_value_neg2p100: metric deliberate.pk.val.neg100 differs: left=[(1797620940,0x0000000000000000)] right=[(1797620940,0xc630000000000000)]"
+    },
+    {
+      "metric": "deliberate.pk.ts.huge64",
+      "kind": "oracle_subject_mismatch",
+      "expected": null,
+      "oracle": [
+        {
+          "timestamp": 1797621000,
+          "value_bits": 4616752568008179712
+        }
+      ],
+      "subject": [],
+      "counterexample": "pickle_bigint_timestamp_2p64: metric deliberate.pk.ts.huge64 differs: left=[(1797621000,0x4012000000000000)] right=[]"
+    },
+    {
+      "metric": "deliberate.pk.ts.big100",
+      "kind": "oracle_subject_mismatch",
+      "expected": null,
+      "oracle": [
+        {
+          "timestamp": 1797621000,
+          "value_bits": 4616752568008179712
+        }
+      ],
+      "subject": [],
+      "counterexample": "pickle_bigint_timestamp_2p100: metric deliberate.pk.ts.big100 differs: left=[(1797621000,0x4012000000000000)] right=[]"
+    },
+    {
       "metric": "deliberate.retention_boundary",
       "kind": "oracle_subject_mismatch",
       "expected": null,
@@ -228,12 +538,11 @@
       "counterexample": "retention_boundary_upstream_quirk: metric deliberate.retention_boundary differs: left=[] right=[(1797621120,0x3ff0000000000000)]"
     }
   ],
-  "unexpected_differences": [],
   "summary": {
     "in_contract_scenarios": 11,
     "in_contract_passed": 11,
     "in_contract_failed": 0,
-    "documented_differences": 3,
+    "documented_differences": 10,
     "unexpected_differences": 0
   }
 }

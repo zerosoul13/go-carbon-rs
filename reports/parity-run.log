@@ -1,4 +1,4 @@
-oracle go-carbon v0.19.1 (9a857e8fb988b2ca75d15669d789f617ab014328) reference_now=1797589087
+oracle go-carbon v0.19.1 (9a857e8fb988b2ca75d15669d789f617ab014328) reference_now=1797621068
 [pass] tcp_plaintext_values (in_contract, expected=7, oracle=7, subject=7)
 [pass] tcp_alignment_and_duplicates (in_contract, expected=3, oracle=3, subject=3)
 [pass] tcp_future_timestamp (in_contract, expected=1, oracle=1, subject=1)
@@ -9,10 +9,24 @@ oracle go-carbon v0.19.1 (9a857e8fb988b2ca75d15669d789f617ab014328) reference_no
 [pass] tags_normalization (in_contract, expected=2, oracle=2, subject=2)
 [pass] invalid_inputs_and_retention_drops (in_contract, expected=0, oracle=0, subject=0)
 [documented_difference] pickle_negative_integer_value (deliberate_difference, expected=0, oracle=1, subject=1)
-  oracle_subject_mismatch: pickle_negative_integer_value: metric deliberate.negative_value differs: left=[(1797588960,0x41efffffffe00000)] right=[(1797588960,0xbff0000000000000)]
+  oracle_subject_mismatch: pickle_negative_integer_value: metric deliberate.negative_value differs: left=[(1797620940,0x41efffffffe00000)] right=[(1797620940,0xbff0000000000000)]
 [documented_difference] pickle_negative_timestamp (deliberate_difference, expected=0, oracle=0, subject=0)
   oracle_empty_series_only: pickle_negative_timestamp: oracle created an empty Whisper series for deliberate.negative_timestamp, while the Rust subject produced no series or rows
+[documented_difference] pickle_bigint_value_2p63 (deliberate_difference, expected=0, oracle=1, subject=1)
+  oracle_subject_mismatch: pickle_bigint_value_2p63: metric deliberate.pk.val.pos63 differs: left=[(1797620940,0xc3e0000000000000)] right=[(1797620940,0x43e0000000000000)]
+[documented_difference] pickle_bigint_value_2p64m1 (deliberate_difference, expected=0, oracle=1, subject=1)
+  oracle_subject_mismatch: pickle_bigint_value_2p64m1: metric deliberate.pk.val.pos64m1 differs: left=[(1797620940,0xbff0000000000000)] right=[(1797620940,0x43f0000000000000)]
+[documented_difference] pickle_bigint_value_2p64 (deliberate_difference, expected=0, oracle=1, subject=1)
+  oracle_subject_mismatch: pickle_bigint_value_2p64: metric deliberate.pk.val.pos64 differs: left=[(1797620940,0x0000000000000000)] right=[(1797620940,0x43f0000000000000)]
+[documented_difference] pickle_bigint_value_2p100 (deliberate_difference, expected=0, oracle=1, subject=1)
+  oracle_subject_mismatch: pickle_bigint_value_2p100: metric deliberate.pk.val.pos100 differs: left=[(1797620940,0x0000000000000000)] right=[(1797620940,0x4630000000000000)]
+[documented_difference] pickle_bigint_value_neg2p100 (deliberate_difference, expected=0, oracle=1, subject=1)
+  oracle_subject_mismatch: pickle_bigint_value_neg2p100: metric deliberate.pk.val.neg100 differs: left=[(1797620940,0x0000000000000000)] right=[(1797620940,0xc630000000000000)]
+[documented_difference] pickle_bigint_timestamp_2p64 (deliberate_difference, expected=0, oracle=1, subject=0)
+  oracle_subject_mismatch: pickle_bigint_timestamp_2p64: metric deliberate.pk.ts.huge64 differs: left=[(1797621000,0x4012000000000000)] right=[]
+[documented_difference] pickle_bigint_timestamp_2p100 (deliberate_difference, expected=0, oracle=1, subject=0)
+  oracle_subject_mismatch: pickle_bigint_timestamp_2p100: metric deliberate.pk.ts.big100 differs: left=[(1797621000,0x4012000000000000)] right=[]
 [documented_difference] retention_boundary_upstream_quirk (deliberate_difference, expected=0, oracle=0, subject=1)
-  oracle_subject_mismatch: retention_boundary_upstream_quirk: metric deliberate.retention_boundary differs: left=[] right=[(1797588960,0x3ff0000000000000)]
+  oracle_subject_mismatch: retention_boundary_upstream_quirk: metric deliberate.retention_boundary differs: left=[] right=[(1797620940,0x3ff0000000000000)]
 [pass] storage_aggregation_rollups (in_contract, expected=18, oracle=18, subject=18)
-summary: in_contract=10/10 passed, failed=0, documented_differences=3, unexpected_differences=0
+summary: in_contract=10/10 passed, failed=0, documented_differences=10, unexpected_differences=0
