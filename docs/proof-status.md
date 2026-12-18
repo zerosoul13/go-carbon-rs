@@ -46,3 +46,9 @@ contract clause or behavioural evidence change.
 Model-level Lean citations are **model scope only** and do not satisfy
 **Proven drop-in** without a machine-checked refinement proof linked to the
 Rust source. Conformance and parity are executable evidence, not proof.
+
+Carbonlink recent-point cache queries (`cache.carbonlink`) are an explicit
+contract §2 exclusion recorded in
+[ADR 0001](adr/0001-carbonlink-out-of-scope.md), not a normative clause, so they
+have no proof-status row. `[carbonlink] enabled = true` fails startup with the
+named `carbonlink.enabled` error.

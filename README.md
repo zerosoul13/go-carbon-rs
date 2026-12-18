@@ -27,8 +27,8 @@ No row in this repository is currently **Proven drop-in** (verified 2026-12-17 f
 The north star for the modernization is **Verified Drop-in Coverage (VDC)**: the
 weighted share of catalogued, in-scope capabilities that are Proven drop-in.
 This repository is the **cache** component of that score. **Baseline
-(2026-12-17): 0.0%** — 0 proven of 16 in-scope cache capabilities (8 tested,
-8 gap; 1 out-of-scope excluded). A capability counts only when it is
+(2026-12-17): 0.0%** — 0 proven of 15 in-scope cache capabilities (8 tested,
+7 gap; 2 out-of-scope excluded). A capability counts only when it is
 implemented, parity-tested, Lean-proven and README-visible; nothing clears the
 Lean-proof gate yet.
 
@@ -174,7 +174,8 @@ Existing go-carbon TOML sections are parsed with `deny_unknown_fields` and kebab
 | `[tcp]`, `[udp]`, `[pickle]`, `[[receiver.*]]` | Listeners with go-carbon framing semantics. `tcp.compression` and non-TCP/UDP/pickle receiver protocols are rejected by name. |
 | `[tags]` | Accepted; tagged metric normalization is applied when `enabled = true` (canonical key ordering, last duplicate wins, invalid segments rejected). `tagdb-*` listener settings are validated but no tagdb sync is performed. |
 | `[carbonserver]` | **Accepted for starter-config compatibility but not served** by this binary. Graphite query/render APIs are provided by `graphite-api` (BRO-4) against ClickHouse. |
-| `[carbonlink]`, `[grpc]`, `[tracing]` | Enabled sections are rejected with named errors; disabled sections are accepted. |
+| `[carbonlink]` | **Out of scope** ([ADR 0001](docs/adr/0001-carbonlink-out-of-scope.md)). Disabled sections are accepted for reference-config compatibility; `enabled = true` is rejected at startup with the named `carbonlink.enabled` error. Recent-point reads go through `graphite-api` against ClickHouse, bounded by `[clickhouse] flush-interval` (default 1s). |
+| `[grpc]`, `[tracing]` | Enabled sections are rejected with named errors; disabled sections are accepted. |
 | `[dump]`, `[[logging]]` | Accepted. |
 | `[pprof]` | Disabled accepted; `enabled = true` rejected (`[prometheus]` may reuse its listen address, default `127.0.0.1:7007`). |
 | `[prometheus]` | `enabled = true` serves `/metrics` on `listen` (defaults to `[pprof].listen`); `endpoint`, `labels` validated. Built-in `/health`, `/healthz`, and ClickHouse-backed `/readyz` are always present. |
@@ -222,6 +223,7 @@ and the
 | Future clipping (`DROP-TIME-03`) | Yes | Ingest stores within-retention future points like the oracle; stack render query clips `timestamp <= now()` | Model scope only: [`ContractProofs/Model.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Model.lean) models `DROP-TIME-03`; conformance [`future-clipped`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/future-clipped); render clip in `graphite-api-rs` | **Tested (proof pending)** |
 | Tags normalization and `seriesByTag` (`DROP-TAG-01`, `DROP-TAG-02`) | Yes | Ingest normalization implemented here; `seriesByTag` served by `graphite-api-rs` | Model scope only: [`ContractProofs/Model.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Model.lean) models both clauses; parity `tags_normalization` in [`reports/parity-report.json`](reports/parity-report.json); combined conformance [`tags-normalization`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/tags-normalization) | **Tested (proof pending)** |
 | Graphite query API (`DROP-API-*`, `DROP-VAL-01`, `DROP-FN-01..07`) | Yes (Graphite-web / graphite-api oracle) | Not served by this binary; provided by `graphite-api-rs` | Owned by another component — see [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities) and [§6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions) | **Out of scope** |
+| Carbonlink recent-point cache queries (`cache.carbonlink`) | Yes (pickle-framed TCP cache server, reference port 7002) | Not served; `[carbonlink] enabled = true` rejected at startup with named `carbonlink.enabled` error | [ADR 0001](docs/adr/0001-carbonlink-out-of-scope.md); [contract §6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions); recent points are read by `graphite-api-rs` directly from ClickHouse, with visibility bounded by `[clickhouse] flush-interval` (default 1s) | **Out of scope** |
 | Raw ClickHouse rows and duplicate collapse (`DROP-STO-01`) | Yes (contract storage assertion) | `ReplacingMergeTree(received_at)` with `FINAL` last-write-wins | Model scope only: [`ContractProofs/Functions.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Functions.lean) models `DROP-STO-01`; conformance [`clickhouse-stored-values`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/clickhouse-stored-values) | **Tested (proof pending)** |
 | Effective retention (`DROP-STO-02`) | Yes | Enforced at ingest (`schemas.rs` / `pipeline.rs`) | Model scope only: [`ContractProofs/Functions.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Functions.lean) models `DROP-STO-02`; conformance [`out-of-retention`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/out-of-retention) | **Tested (proof pending)** |
 | Reference config accepted (`DROP-CFG-01`) | Yes | Accepted; `[carbonserver]` accepted but not served | Model scope only: [`ContractProofs/Functions.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Functions.lean) models `DROP-CFG-01`; conformance [`config-valid`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/config-valid) | **Tested (proof pending)** |
@@ -244,6 +246,7 @@ cd proofs/lean && lake build
 - Pickle negative integer and negative timestamp handling differ from upstream as listed above (deliberate; not defects copied from upstream).
 - Physical Whisper rollups / multi-archive aggregation are not implemented; ClickHouse stores raw aligned rows and query-time functions operate on them.
 - `[carbonserver]` is accepted from the starter config but not served; Graphite HTTP APIs belong to `graphite-api` (BRO-4).
+- Carbonlink recent-point cache queries are out of scope ([ADR 0001](docs/adr/0001-carbonlink-out-of-scope.md)): no carbonlink listener is opened, and `[carbonlink] enabled = true` fails startup with the named `carbonlink.enabled` error. Dashboards read ClickHouse through `graphite-api-rs`; points become visible after the next `[clickhouse] flush-interval` flush (default 1s) or the graceful shutdown flush.
 - `[whisper] aggregation-file` is parsed and validated, not applied.
 - Stack wiring (`compose.yaml`, `docker/go-carbon-rs.Dockerfile`, `deploy/go-carbon/`) is wired in `graphite-rs-stack` and validated by static checks plus the `rust-compose` CI job; the sandbox used for this slice had no Docker/Podman runtime, so local evidence used native processes. Container build/run remains a CI obligation.
 - Prometheus metric names are the shared Brownfield contract (`brownfield_ingest_*`), not upstream go-carbon metric-name parity.

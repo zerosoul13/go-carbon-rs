@@ -561,11 +561,13 @@ impl Config {
         // does not serve it; Graphite query APIs are provided by graphite-api
         // (BRO-4). The remaining out-of-scope sections stay explicit errors.
         let _ = table_enabled(&self.carbonserver, "carbonserver")?;
-        for (section, table) in [
-            ("carbonlink", &self.carbonlink),
-            ("grpc", &self.grpc),
-            ("tracing", &self.tracing),
-        ] {
+        if table_enabled(&self.carbonlink, "carbonlink")? {
+            return Err(ConfigError::unsupported(
+                "carbonlink.enabled",
+                "true; carbonlink recent-point cache queries are out of scope; graph queries read ClickHouse through graphite-api (docs/adr/0001-carbonlink-out-of-scope.md)",
+            ));
+        }
+        for (section, table) in [("grpc", &self.grpc), ("tracing", &self.tracing)] {
             if table_enabled(table, section)? {
                 return Err(ConfigError::unsupported(
                     &format!("{section}.enabled"),
@@ -1245,6 +1247,43 @@ write-strategy = "bogus"
                 "{body:?} produced {error}"
             );
         }
+    }
+
+    #[test]
+    fn carbonlink_disabled_is_accepted_and_enabled_is_rejected_by_name() {
+        let disabled = Config::parse_str(
+            r#"
+[carbonlink]
+listen = "127.0.0.1:7002"
+enabled = false
+read-timeout = "30s"
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            disabled
+                .carbonlink
+                .get("enabled")
+                .and_then(toml::Value::as_bool),
+            Some(false)
+        );
+
+        let error = Config::parse_str(
+            r#"
+[carbonlink]
+listen = "127.0.0.1:7002"
+enabled = true
+"#,
+        )
+        .unwrap_err();
+        assert_eq!(error.key, "carbonlink.enabled");
+        let message = error.to_string();
+        assert!(message.contains("carbonlink"), "{message}");
+        assert!(message.contains("ClickHouse"), "{message}");
+        assert!(
+            message.contains("docs/adr/0001-carbonlink-out-of-scope.md"),
+            "{message}"
+        );
     }
 
     #[test]
