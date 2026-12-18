@@ -8,6 +8,20 @@ section before tagging.
 
 ## [Unreleased]
 
+### Fixed
+
+- `brownfield_ingest_points_accepted_total` now counts only points that passed
+  receiver parse, pipeline validation, and cache insertion into the ClickHouse
+  queue, matching the shared metrics contract (DEF-011). The increment moved
+  from the TCP/UDP/pickle receivers into `Pipeline::add_batch`; pre-queue drops
+  (`invalid_name`, `tags_normalize`, `cache_overflow`) no longer raise accepted
+  and are counted only in `brownfield_ingest_points_rejected_total{reason=...}`.
+  Post-queue alignment and shutdown drops still count as accepted and are also
+  recorded by rejection reason; actual writes remain in
+  `brownfield_ingest_clickhouse_rows_written_total`. Regression tests pin
+  invalid-UTF-8 plaintext/pickle drops, cache overflow, and a valid queued
+  control.
+
 ### Added
 
 - Apply `[whisper] aggregation-file` (`storage-aggregation.conf`) for

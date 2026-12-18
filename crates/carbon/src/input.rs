@@ -263,7 +263,6 @@ fn handle_tcp_connection(
                 metrics.record_received(protocol, 1);
                 match parse::parse_plain_line(&line) {
                     Ok(plain) => {
-                        metrics.record_accepted(protocol, 1);
                         sink.send(IngestBatch {
                             protocol,
                             name: plain.name,
@@ -317,7 +316,6 @@ fn start_udp(
                         metrics.record_received(protocol, 1);
                         match parse::parse_plain_line(line) {
                             Ok(plain) => {
-                                metrics.record_accepted(protocol, 1);
                                 sink.send(IngestBatch {
                                     protocol,
                                     name: plain.name,
@@ -442,7 +440,6 @@ fn handle_pickle_connection(
                         if series.points.is_empty() {
                             continue;
                         }
-                        metrics.record_accepted(Protocol::Pickle, series.points.len() as u64);
                         sink.send(IngestBatch {
                             protocol: Protocol::Pickle,
                             name: series.name,
@@ -617,6 +614,7 @@ mod tests {
         );
         assert!(rendered.contains("brownfield_ingest_points_rejected_total{reason=\"invalid\"} 0"));
         assert!(rendered.contains("brownfield_ingest_points_rejected_total{reason=\"parse\"} 0"));
+        assert!(rendered.contains("brownfield_ingest_points_accepted_total 0"));
         assert_eq!(pipeline.cache_len(), 0);
         assert_eq!(metrics.cache_points(), 0);
     }
@@ -650,8 +648,42 @@ mod tests {
         );
         assert!(rendered.contains("brownfield_ingest_points_rejected_total{reason=\"invalid\"} 0"));
         assert!(rendered.contains("brownfield_ingest_points_rejected_total{reason=\"parse\"} 0"));
+        assert!(rendered.contains("brownfield_ingest_points_accepted_total 0"));
         assert_eq!(pipeline.cache_len(), 0);
         assert_eq!(metrics.cache_points(), 0);
+    }
+
+    #[test]
+    fn invalid_name_drops_do_not_increment_accepted_but_queued_control_does() {
+        let config = test_config();
+        let metrics = Arc::new(Metrics::new());
+        let pipeline = test_pipeline(&config, metrics.clone());
+        let receivers = start_all(&config, pipeline.clone(), metrics.clone()).unwrap();
+        let tcp = receivers
+            .receivers()
+            .into_iter()
+            .find(|info| info.protocol == Protocol::Tcp)
+            .unwrap();
+        // QA DEF-011 probe: five pre-queue invalid-name drops plus one valid
+        // control point that is validated and inserted into the cache.
+        send_tcp(
+            tcp.addr,
+            b"qa.p.bad\xff 1 100\nqa.p.bad\xff 2 101\nqa.p.bad\xff 3 102\n\
+              qa.p.bad\xff 4 103\nqa.p.bad\xff 5 104\nvalid.control 7 100\n",
+        );
+        wait_for(|| {
+            let rendered = render_metrics(&metrics);
+            rendered.contains("brownfield_ingest_points_rejected_total{reason=\"invalid_name\"} 5")
+                && rendered.contains("brownfield_ingest_points_accepted_total 1")
+                && pipeline.cache_len() == 1
+        });
+        receivers.stop();
+        let rendered = render_metrics(&metrics);
+        assert!(
+            rendered.contains("brownfield_ingest_points_rejected_total{reason=\"invalid_name\"} 5")
+        );
+        assert!(rendered.contains("brownfield_ingest_points_accepted_total 1"));
+        assert_eq!(pipeline.cache_len(), 1);
     }
 
     #[test]

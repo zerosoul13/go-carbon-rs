@@ -61,6 +61,8 @@ Metric names containing invalid UTF-8 bytes are an explicit contract §6
 exclusion: ClickHouse `String` columns and the Graphite HTTP/JSON query API are
 UTF-8, so go-carbon-rs rejects and drops these points with the named
 `brownfield_ingest_points_rejected_total{reason="invalid_name"}` counter instead
-of storing raw bytes. Regression tests cover plaintext and pickle
-(`crates/carbon/src/input.rs`); NUL-byte and over-long names the oracle's
+of storing raw bytes. These pre-queue drops do not increment
+`brownfield_ingest_points_accepted_total`, which counts only validated points
+queued in `Pipeline::add_batch` (DEF-011). Regression tests cover plaintext and
+pickle (`crates/carbon/src/input.rs`); NUL-byte and over-long names the oracle's
 Whisper writer refuses remain dropped alike.
