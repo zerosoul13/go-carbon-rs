@@ -14,6 +14,7 @@ name = "go-carbon-rs"
 path = "src/main.rs"
 
 [dependencies]
+config-policy = { path = "../config-policy" }
 crossbeam-channel = "0.5"
 regex = "1"
 serde = { version = "1", features = ["derive"] }

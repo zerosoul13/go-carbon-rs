@@ -1,0 +1,12 @@
+[package]
+name = "config-policy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "config_policy"
+
+[lints]
+workspace = true
