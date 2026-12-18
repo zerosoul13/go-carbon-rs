@@ -198,6 +198,29 @@ preparation so a container waiting on ClickHouse reports `503` instead of
 dropping connections or appearing healthy. Readiness recovers automatically on
 the next successful flush; no restart is required.
 
+### Prometheus metrics accounting
+
+The shared contract's `brownfield_ingest_points_accepted_total` means
+**validated and queued for ClickHouse** (metrics contract §3.3):
+`Pipeline::add_batch` increments it with the queued point count only after
+receiver parsing and pipeline validation succeed and the batch is inserted into
+the in-memory cache. Parse failures and pre-queue drops — invalid UTF-8 or
+oracle-refused metric names (`invalid_name`), tag-normalization failures
+(`tags_normalize`, rendered under the `invalid` reason), and cache overflow
+(`cache_overflow`, rendered under `queue_full`) — never increment
+`accepted_total`; they are exposed only as
+`brownfield_ingest_points_rejected_total{reason=…}`.
+
+Points that are validated and queued remain counted as accepted even if they
+are dropped later during rollup alignment or shutdown (`retention`,
+`no_schema`/`timestamp_range` under `invalid`, and `shutdown_unflushed` under
+`queue_full`), because they did pass validation and entered the ClickHouse
+queue. Those post-queue drops are also counted in `rejected_total` by reason,
+so accepted and rejected counters can overlap for them. Rows actually persisted
+to ClickHouse are measured by `brownfield_ingest_clickhouse_rows_written_total`;
+use that series for stored-row dashboards rather than subtracting rejected from
+accepted.
+
 ### ClickHouse schema
 
 `auto-migrate = true` creates the database, a `go_carbon_migrations` bookkeeping table, and `metrics`:

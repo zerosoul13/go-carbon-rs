@@ -237,6 +237,7 @@ impl Pipeline {
         if count == 0 {
             return;
         }
+        let protocol = batch.protocol;
         // Metric names containing invalid UTF-8 bytes are rejected as an
         // out-of-domain input (contract §6): ClickHouse String columns and the
         // Graphite HTTP/JSON query API are UTF-8, so raw non-UTF-8 names are
@@ -286,6 +287,11 @@ impl Pipeline {
             cache.size += count as u64;
         }
         self.metrics.cache_added(count as i64);
+        // Accepted means validated and queued for ClickHouse (metrics contract
+        // §3.3), so count it only once the batch is in the cache. Points later
+        // dropped during alignment still count as accepted; pre-queue drops
+        // (invalid_name, tags_normalize, cache_overflow) count only as rejected.
+        self.metrics.record_accepted(protocol, count as u64);
     }
 
     pub fn cache_len(&self) -> u64 {
@@ -974,6 +980,77 @@ mod tests {
         );
         assert!(rendered.contains("brownfield_ingest_clickhouse_rows_written_total 2"));
         assert!(rendered.contains("brownfield_ingest_clickhouse_batches_written_total 1"));
+        // All three batches were validated and queued, so they count as
+        // accepted even though one point was dropped during alignment.
+        assert!(rendered.contains("brownfield_ingest_points_accepted_total 3"));
+    }
+
+    fn test_point(timestamp: i64) -> Point {
+        Point {
+            timestamp,
+            value: 1.0,
+        }
+    }
+
+    #[test]
+    fn add_batch_counts_accepted_only_after_validation_and_cache_insert() {
+        let mut config = test_config("http://127.0.0.1:1".into());
+        config.tags.enabled = true;
+        let metrics = Arc::new(Metrics::new());
+        let pipeline = test_pipeline(config, metrics.clone());
+
+        pipeline.add_batch(IngestBatch {
+            protocol: Protocol::Tcp,
+            name: b"bad\xff".to_vec(),
+            points: vec![test_point(100), test_point(101)],
+        });
+        pipeline.add_batch(IngestBatch {
+            protocol: Protocol::Udp,
+            name: b"bad;noequals".to_vec(),
+            points: vec![test_point(102)],
+        });
+        let rendered = metrics.render(&BTreeMap::new());
+        assert!(rendered.contains("brownfield_ingest_points_accepted_total 0"));
+        assert!(
+            rendered.contains("brownfield_ingest_points_rejected_total{reason=\"invalid_name\"} 2")
+        );
+        assert!(rendered.contains("brownfield_ingest_points_rejected_total{reason=\"invalid\"} 1"));
+
+        pipeline.add_batch(IngestBatch {
+            protocol: Protocol::Tcp,
+            name: b"valid.metric".to_vec(),
+            points: vec![test_point(100), test_point(101)],
+        });
+        let rendered = metrics.render(&BTreeMap::new());
+        assert!(rendered.contains("brownfield_ingest_points_accepted_total 2"));
+        assert_eq!(pipeline.cache_len(), 2);
+    }
+
+    #[test]
+    fn pre_queue_cache_overflow_drop_is_not_counted_as_accepted() {
+        let mut config = test_config("http://127.0.0.1:1".into());
+        config.cache.max_size = 2;
+        let metrics = Arc::new(Metrics::new());
+        let pipeline = test_pipeline(config, metrics.clone());
+
+        pipeline.add_batch(IngestBatch {
+            protocol: Protocol::Tcp,
+            name: b"a.b".to_vec(),
+            points: vec![test_point(100), test_point(101), test_point(102)],
+        });
+        let rendered = metrics.render(&BTreeMap::new());
+        assert!(rendered.contains("brownfield_ingest_points_accepted_total 3"));
+
+        pipeline.add_batch(IngestBatch {
+            protocol: Protocol::Tcp,
+            name: b"c.d".to_vec(),
+            points: vec![test_point(103)],
+        });
+        let rendered = metrics.render(&BTreeMap::new());
+        assert!(rendered.contains("brownfield_ingest_points_accepted_total 3"));
+        assert!(
+            rendered.contains("brownfield_ingest_points_rejected_total{reason=\"queue_full\"} 1")
+        );
     }
 
     #[test]
