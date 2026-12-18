@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use regex::Regex;
 
+pub use crate::aggregation::Aggregations;
+
 const SECONDS: i64 = 1;
 const MINUTES: i64 = 60;
 const HOURS: i64 = 3600;
@@ -47,10 +49,15 @@ impl Schema {
     /// `UpdateMany`: archives are ordered by precision and the first one whose
     /// retention covers the point receives it.
     pub fn archive_for(&self, timestamp: i64, now: i64) -> Option<&Retention> {
+        self.archive_index_for(timestamp, now)
+            .map(|index| &self.retentions[index])
+    }
+
+    pub fn archive_index_for(&self, timestamp: i64, now: i64) -> Option<usize> {
         let age = now.saturating_sub(timestamp);
         self.retentions
             .iter()
-            .find(|retention| retention.max_retention() >= age)
+            .position(|retention| retention.max_retention() >= age)
     }
 }
 
@@ -140,33 +147,12 @@ pub fn go_mod(a: i64, b: i64) -> i64 {
     a - b * (a as f64 / b as f64).floor() as i64
 }
 
-/// Parses a `storage-aggregation.conf` file with the same validation as go-carbon.
-/// The values are not applied because this slice does not roll up archives.
-pub fn validate_aggregation(text: &str) -> Result<(), String> {
-    let sections = parse_ini(text)?;
-    for section in sections {
-        let name = section.get("name").cloned().unwrap_or_default();
-        let pattern = section.get("pattern").cloned().unwrap_or_default();
-        Regex::new(&pattern).map_err(|error| {
-            format!("failed to parse pattern {pattern:?} for [{name}]: {error}")
-        })?;
-        let xff = section.get("xfilesfactor").cloned().unwrap_or_default();
-        xff.parse::<f64>()
-            .map_err(|error| format!("failed to parse xFilesFactor {xff:?} in {name}: {error}"))?;
-        let method = section
-            .get("aggregationmethod")
-            .cloned()
-            .unwrap_or_default();
-        match method.as_str() {
-            "average" | "avg" | "sum" | "last" | "max" | "min" => {}
-            other => {
-                return Err(format!(
-                    "unknown aggregation method '{other}' in section '{name}'"
-                ));
-            }
-        }
-    }
-    Ok(())
+/// Schema and aggregation policies loaded from `storage-schemas.conf` and
+/// `storage-aggregation.conf`.
+#[derive(Clone, Debug, Default)]
+pub struct SchemaSet {
+    pub schemas: Schemas,
+    pub aggregations: Aggregations,
 }
 
 pub fn parse_ini(text: &str) -> Result<Vec<BTreeMap<String, String>>, String> {

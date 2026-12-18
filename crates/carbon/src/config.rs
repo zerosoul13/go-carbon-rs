@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::path::Path;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -833,20 +832,23 @@ impl Config {
         Ok(specs)
     }
 
-    pub fn load_schemas(&self) -> Result<schemas::Schemas, String> {
+    pub fn load_schemas(&self) -> Result<schemas::SchemaSet, String> {
         let schemas = schemas::Schemas::read(&self.whisper.schemas_file)?;
-        if !self.whisper.aggregation_file.is_empty() {
-            let path = Path::new(&self.whisper.aggregation_file);
-            let body = std::fs::read_to_string(path).map_err(|error| {
-                format!(
-                    "cannot read aggregation-file {:?}: {error}",
-                    self.whisper.aggregation_file
-                )
-            })?;
-            schemas::validate_aggregation(&body)
-                .map_err(|error| format!("invalid aggregation-file: {error}"))?;
-        }
-        Ok(schemas)
+        let aggregations = if self.whisper.aggregation_file.is_empty() {
+            schemas::Aggregations::default()
+        } else {
+            schemas::Aggregations::read(&self.whisper.aggregation_file).map_err(|error| {
+                if error.starts_with("cannot read aggregation-file") {
+                    error
+                } else {
+                    format!("invalid aggregation-file: {error}")
+                }
+            })?
+        };
+        Ok(schemas::SchemaSet {
+            schemas,
+            aggregations,
+        })
     }
 
     pub fn prometheus_listen(&self) -> Option<&str> {

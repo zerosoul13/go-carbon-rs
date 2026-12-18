@@ -57,11 +57,12 @@ fn run() -> Result<(), String> {
         Action::CheckConfig { config } => {
             let config =
                 Config::load_with_env(config.as_deref()).map_err(|error| error.to_string())?;
-            let schemas = config.load_schemas()?;
+            let schema_set = config.load_schemas()?;
             let receivers = config.receiver_specs().map_err(|error| error.to_string())?;
             println!(
-                "config OK: {} schema(s), {} receiver(s), ClickHouse {}.{} at {}",
-                schemas.list.len(),
+                "config OK: {} schema(s), {} aggregation rule(s), {} receiver(s), ClickHouse {}.{} at {}",
+                schema_set.schemas.list.len(),
+                schema_set.aggregations.rules.len(),
                 receivers.len(),
                 config.clickhouse.database,
                 config.clickhouse.table,
@@ -137,15 +138,9 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Action, String> 
 
 fn run_server(config_path: Option<&str>) -> Result<(), String> {
     let config = Config::load_with_env(config_path).map_err(|error| error.to_string())?;
-    let schemas = config.load_schemas()?;
-    if !config.whisper.aggregation_file.is_empty() {
-        eprintln!(
-            "go-carbon-rs: aggregation-file validated; Whisper-style archive rollups are out of scope for this slice"
-        );
-    }
-
+    let schema_set = config.load_schemas()?;
     let metrics = Arc::new(Metrics::new());
-    let pipeline = Pipeline::new(&config, schemas, metrics.clone())?;
+    let pipeline = Pipeline::new(&config, schema_set, metrics.clone())?;
     let applied = pipeline.prepare_schema_with_retries()?;
     if !applied.is_empty() {
         eprintln!(

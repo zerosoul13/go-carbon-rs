@@ -16,6 +16,51 @@ pub const ORACLE_VERSION: &str = "v0.19.1";
 pub const ORACLE_COMMIT: &str = "9a857e8fb988b2ca75d15669d789f617ab014328";
 const SINGLE_ARCHIVE_SCHEMA: &str = "[default]\npattern = .*\nretentions = 60s:1h\n";
 const MULTI_ARCHIVE_SCHEMA: &str = "[default]\npattern = .*\nretentions = 60s:1h,300s:1d\n";
+const STORAGE_AGGREGATION: &str = r#"[average]
+pattern = ^multi\.avg\.
+xFilesFactor = 0.5
+aggregationMethod = average
+
+[sum]
+pattern = ^multi\.sum\.
+xFilesFactor = 0.5
+aggregationMethod = sum
+
+[min]
+pattern = ^multi\.min\.
+xFilesFactor = 0.5
+aggregationMethod = min
+
+[max]
+pattern = ^multi\.max\.
+xFilesFactor = 0.5
+aggregationMethod = max
+
+[last]
+pattern = ^multi\.last\.
+xFilesFactor = 0.5
+aggregationMethod = last
+
+[avg-alias]
+pattern = ^multi\.avgalias\.
+xFilesFactor = 0.5
+aggregationMethod = avg
+
+[boundary]
+pattern = ^multi\.boundary\.
+xFilesFactor = 0.6
+aggregationMethod = average
+
+[strict]
+pattern = ^multi\.strict\.
+xFilesFactor = 0.8
+aggregationMethod = average
+
+[half]
+pattern = ^multi\.half\.
+xFilesFactor = 0.5
+aggregationMethod = average
+"#;
 
 #[derive(Debug, Clone)]
 pub struct RunConfig {
@@ -199,7 +244,7 @@ pub fn run(config: &RunConfig) -> Result<Report, String> {
     validate_binaries(config)?;
     let outcome = (|| -> Result<ScenarioOutcome, String> {
         let core = run_core(config, &work_root, reference_now, base)?;
-        let multi = run_multi_archive(config, &work_root, reference_now, base)?;
+        let multi = run_storage_aggregation(config, &work_root, reference_now, base)?;
         let mut scenarios = core;
         scenarios.push(multi.scenario);
         let mut deliberate = Vec::new();
@@ -335,6 +380,7 @@ struct DumpArchive {
 struct PairOutput {
     dump: Vec<DumpSeries>,
     subject: BTreeMap<String, Vec<PointKey>>,
+    subject_rollups: BTreeMap<(String, u32), Vec<PointKey>>,
 }
 
 impl PairOutput {
@@ -498,6 +544,7 @@ impl PairEnv {
         work_dir: &Path,
         name: &str,
         schema: &str,
+        aggregation: Option<&str>,
     ) -> Result<Self, String> {
         if work_dir.exists() {
             fs::remove_dir_all(work_dir).map_err(|error| {
@@ -523,6 +570,20 @@ impl PairEnv {
             .map_err(|error| format!("cannot write oracle schema: {error}"))?;
         fs::write(&subject_schema, schema)
             .map_err(|error| format!("cannot write subject schema: {error}"))?;
+        let oracle_aggregation = oracle_dir.join("storage-aggregation.conf");
+        let subject_aggregation = subject_dir.join("storage-aggregation.conf");
+        let aggregation_paths = if let Some(text) = aggregation {
+            fs::write(&oracle_aggregation, text)
+                .map_err(|error| format!("cannot write oracle aggregation: {error}"))?;
+            fs::write(&subject_aggregation, text)
+                .map_err(|error| format!("cannot write subject aggregation: {error}"))?;
+            (
+                Some(oracle_aggregation.as_path()),
+                Some(subject_aggregation.as_path()),
+            )
+        } else {
+            (None, None)
+        };
 
         let ports = PortReservation::reserve()?;
         let nanos = SystemTime::now()
@@ -539,6 +600,7 @@ impl PairEnv {
         let oracle_conf_text = oracle_config(
             &oracle_whisper_dir,
             &oracle_schema,
+            aggregation_paths.0,
             &oracle_dir.join("tags"),
             ports.oracle_tcp_udp,
             ports.oracle_pickle,
@@ -546,6 +608,7 @@ impl PairEnv {
         let subject_conf_text = subject_config(
             &oracle_whisper_dir,
             &subject_schema,
+            aggregation_paths.1,
             &oracle_dir.join("tags"),
             ports.subject_tcp_udp,
             ports.subject_pickle,
@@ -696,12 +759,21 @@ impl PairEnv {
     }
 
     fn subject_row_count(&self) -> Result<usize, String> {
-        let text = self
+        let raw = self
             .clickhouse
             .execute(&format!("SELECT count() FROM {}.metrics FINAL", self.db))?;
-        text.trim()
+        let rollups = self.clickhouse.execute(&format!(
+            "SELECT count() FROM {}.metrics_rollups FINAL",
+            self.db
+        ))?;
+        let raw = raw
+            .trim()
             .parse::<usize>()
-            .map_err(|error| format!("cannot parse ClickHouse row count {text:?}: {error}"))
+            .map_err(|error| format!("cannot parse ClickHouse row count {raw:?}: {error}"))?;
+        let rollups = rollups.trim().parse::<usize>().map_err(|error| {
+            format!("cannot parse ClickHouse rollup count {rollups:?}: {error}")
+        })?;
+        Ok(raw + rollups)
     }
 
     fn finish(&mut self, config: &RunConfig, now: i64) -> Result<PairOutput, String> {
@@ -735,12 +807,22 @@ impl PairEnv {
         );
         let text = self.clickhouse.execute(&subject_sql)?;
         let subject = parse_subject_rows(&text)?;
+        let rollup_sql = format!(
+            "SELECT metric, step, toUnixTimestamp(timestamp), reinterpretAsUInt64(value) FROM {}.metrics_rollups FINAL ORDER BY metric, step, timestamp FORMAT TabSeparated",
+            self.db
+        );
+        let rollup_text = self.clickhouse.execute(&rollup_sql)?;
+        let subject_rollups = parse_rollup_rows(&rollup_text)?;
         if !self.keep_database && !self.db_dropped {
             self.clickhouse
                 .execute(&format!("DROP DATABASE IF EXISTS {} SYNC", self.db))?;
             self.db_dropped = true;
         }
-        Ok(PairOutput { dump, subject })
+        Ok(PairOutput {
+            dump,
+            subject,
+            subject_rollups,
+        })
     }
 }
 
@@ -785,6 +867,44 @@ fn parse_subject_rows(text: &str) -> Result<BTreeMap<String, Vec<PointKey>>, Str
             timestamp,
             value_bits,
         });
+    }
+    for points in map.values_mut() {
+        points.sort();
+    }
+    Ok(map)
+}
+
+fn parse_rollup_rows(text: &str) -> Result<BTreeMap<(String, u32), Vec<PointKey>>, String> {
+    let mut map: BTreeMap<(String, u32), Vec<PointKey>> = BTreeMap::new();
+    for (line_number, line) in text.lines().enumerate() {
+        if line.is_empty() {
+            continue;
+        }
+        let mut parts = line.split('\t');
+        let metric = parts
+            .next()
+            .ok_or_else(|| format!("rollup line {}: missing metric", line_number + 1))?;
+        let step = parts
+            .next()
+            .ok_or_else(|| format!("rollup line {}: missing step", line_number + 1))?
+            .parse::<u32>()
+            .map_err(|error| format!("rollup line {}: bad step: {error}", line_number + 1))?;
+        let timestamp = parts
+            .next()
+            .ok_or_else(|| format!("rollup line {}: missing timestamp", line_number + 1))?
+            .parse::<i64>()
+            .map_err(|error| format!("rollup line {}: bad timestamp: {error}", line_number + 1))?;
+        let value_bits = parts
+            .next()
+            .ok_or_else(|| format!("rollup line {}: missing value bits", line_number + 1))?
+            .parse::<u64>()
+            .map_err(|error| format!("rollup line {}: bad value bits: {error}", line_number + 1))?;
+        map.entry((metric.to_string(), step))
+            .or_default()
+            .push(PointKey {
+                timestamp,
+                value_bits,
+            });
     }
     for points in map.values_mut() {
         points.sort();
@@ -858,10 +978,12 @@ fn terminate_child(child: &mut Child) -> Result<(), String> {
 fn oracle_config(
     whisper_dir: &Path,
     schema_path: &Path,
+    aggregation_path: Option<&Path>,
     tags_dir: &Path,
     port: u16,
     pickle_port: u16,
 ) -> String {
+    let aggregation = aggregation_path.map(path_string).unwrap_or_default();
     format!(
         r#"[common]
 user = ""
@@ -873,7 +995,7 @@ metric-endpoint = "local"
 enabled = true
 data-dir = "{whisper_dir}"
 schemas-file = "{schema_path}"
-aggregation-file = ""
+aggregation-file = "{aggregation}"
 workers = 1
 max-updates-per-second = 0
 sparse-create = false
@@ -934,6 +1056,7 @@ encoding = "console"
 "#,
         whisper_dir = path_string(whisper_dir),
         schema_path = path_string(schema_path),
+        aggregation = aggregation,
         tags_dir = path_string(tags_dir),
     )
 }
@@ -948,11 +1071,13 @@ struct SubjectClickHouse<'a> {
 fn subject_config(
     whisper_dir: &Path,
     schema_path: &Path,
+    aggregation_path: Option<&Path>,
     tags_dir: &Path,
     port: u16,
     pickle_port: u16,
     clickhouse: SubjectClickHouse<'_>,
 ) -> String {
+    let aggregation = aggregation_path.map(path_string).unwrap_or_default();
     let mut auth = String::new();
     if let Some(user) = clickhouse.user {
         auth.push_str(&format!("user = \"{}\"\n", toml_escape(user)));
@@ -971,7 +1096,7 @@ metric-endpoint = "local"
 enabled = true
 data-dir = "{whisper_dir}"
 schemas-file = "{schema_path}"
-aggregation-file = ""
+aggregation-file = "{aggregation}"
 workers = 1
 max-updates-per-second = 0
 sparse-create = false
@@ -1044,6 +1169,7 @@ auto-migrate = true
 "#,
         whisper_dir = path_string(whisper_dir),
         schema_path = path_string(schema_path),
+        aggregation = aggregation,
         tags_dir = path_string(tags_dir),
         clickhouse_url = toml_escape(clickhouse.url),
         database = clickhouse.database,
@@ -1070,6 +1196,7 @@ fn run_core(
         &work_root.join("core"),
         "core",
         SINGLE_ARCHIVE_SCHEMA,
+        None,
     )?;
     let tcp = core_tcp_payload(now, base);
     send_tcp(env.oracle_tcp, tcp.as_bytes())?;
@@ -1336,7 +1463,7 @@ struct MultiResult {
     unexpected: Vec<Difference>,
 }
 
-fn run_multi_archive(
+fn run_storage_aggregation(
     config: &RunConfig,
     work_root: &Path,
     now: i64,
@@ -1347,12 +1474,42 @@ fn run_multi_archive(
         &work_root.join("multi"),
         "multi",
         MULTI_ARCHIVE_SCHEMA,
+        Some(STORAGE_AGGREGATION),
     )?;
+    let anchor = base - base.rem_euclid(300);
+    let bucket_start = anchor - 300;
     let mut payload = String::new();
-    for (index, value) in [10.0, 20.0, 30.0, 40.0, 50.0].iter().enumerate() {
+    for metric in [
+        "multi.avg.gauge",
+        "multi.sum.gauge",
+        "multi.min.gauge",
+        "multi.max.gauge",
+        "multi.last.gauge",
+        "multi.avgalias.gauge",
+        "multi.default.gauge",
+    ] {
+        for index in 0..5i64 {
+            payload.push_str(&format!(
+                "{metric} {:.1} {}\n",
+                10.0 * (index as f64 + 1.0),
+                bucket_start + 60 * index
+            ));
+        }
+    }
+    for metric in ["multi.boundary.gauge", "multi.strict.gauge"] {
+        for index in 0..3i64 {
+            payload.push_str(&format!(
+                "{metric} {:.1} {}\n",
+                10.0 * (index as f64 + 1.0),
+                bucket_start + 60 * index
+            ));
+        }
+    }
+    for index in 0..2i64 {
         payload.push_str(&format!(
-            "multi.rollup {value} {}\n",
-            base - 60 * (index as i64 + 1)
+            "multi.half.gauge {:.1} {}\n",
+            10.0 * (index as f64 + 1.0),
+            bucket_start + 60 * index
         ));
     }
     send_tcp(env.oracle_tcp, payload.as_bytes())?;
@@ -1362,69 +1519,102 @@ fn run_multi_archive(
     let oracle_first = output.oracle_map(0);
     let oracle_second = output.oracle_map(1);
     let subject = &output.subject;
-    let expected_subject = expected_multi_series(base);
-    let expected = filter_map(&expected_subject, &["multi.rollup"]);
-    let oracle_first_scoped = filter_map(&oracle_first, &["multi.rollup"]);
-    let oracle_second_scoped = filter_map(&oracle_second, &["multi.rollup"]);
-    let subject_scoped = filter_map(subject, &["multi.rollup"]);
-    let mut unexpected = compare_in_contract(
+    let subject_rollups: BTreeMap<String, Vec<PointKey>> = output
+        .subject_rollups
+        .iter()
+        .filter(|((_, step), _)| *step == 300)
+        .map(|((metric, _), points)| (metric.clone(), points.clone()))
+        .collect();
+    let (expected_first, expected_second) = expected_storage_aggregation_series(bucket_start);
+    let prefixes = &["multi."];
+    let expected_first = filter_map(&expected_first, prefixes);
+    let expected_second = filter_map(&expected_second, prefixes);
+    let oracle_first_scoped = filter_map(&oracle_first, prefixes);
+    let oracle_second_scoped = filter_map(&oracle_second, prefixes);
+    let subject_scoped = filter_map(subject, prefixes);
+    let subject_rollups_scoped = filter_map(&subject_rollups, prefixes);
+    let mut differences = compare_in_contract(
         &oracle_first_scoped,
         &subject_scoped,
-        &expected,
-        "multi_archive_raw_points",
+        &expected_first,
+        "storage_aggregation_raw_points",
     );
-    let mut differences = Vec::new();
-    for (metric, points) in &oracle_second_scoped {
-        differences.push(Difference {
-            metric: metric.clone(),
-            kind: "whisper_archive_rollup".to_string(),
-            expected: None,
-            oracle: points.clone(),
-            subject: subject_scoped.get(metric).cloned().unwrap_or_default(),
-            counterexample: format!(
-                "multi_archive_rollups: oracle propagated lower-archive aggregate(s) {} for {metric}; Rust ClickHouse stores only raw aligned rows {}",
-                format_points(points),
-                format_points(&subject_scoped.get(metric).cloned().unwrap_or_default())
-            ),
-        });
-    }
-    if differences.is_empty() {
-        unexpected.push(Difference {
-            metric: "multi.rollup".to_string(),
-            kind: "expected_rollup_not_observed".to_string(),
-            expected: None,
-            oracle: Vec::new(),
-            subject: subject_scoped
-                .get("multi.rollup")
-                .cloned()
-                .unwrap_or_default(),
-            counterexample:
-                "multi_archive_rollups: no lower-archive aggregate was observed in the oracle"
-                    .to_string(),
-        });
-    }
-    let status = if unexpected.is_empty() {
-        if differences.is_empty() {
-            "parity_observed".to_string()
-        } else {
-            "documented_difference".to_string()
-        }
+    differences.extend(compare_in_contract(
+        &oracle_second_scoped,
+        &subject_rollups_scoped,
+        &expected_second,
+        "storage_aggregation_rollups",
+    ));
+    let unexpected = Vec::new();
+    let status = if differences.is_empty() {
+        "pass".to_string()
     } else {
         "fail".to_string()
     };
     Ok(MultiResult {
         scenario: ScenarioResult {
-            name: "multi_archive_rollups".to_string(),
-            scope: "deliberate_difference".to_string(),
-            description: "go-whisper propagates aggregates into lower archives; the ClickHouse slice stores raw rows only".to_string(),
-            expected_series: expected.len(),
+            name: "storage_aggregation_rollups".to_string(),
+            scope: "in_contract".to_string(),
+            description:
+                "storage-aggregation.conf methods and xFilesFactor reproduce go-whisper lower-archive rollups in ClickHouse"
+                    .to_string(),
+            expected_series: expected_first.len() + expected_second.len(),
             oracle_series: oracle_first_scoped.len() + oracle_second_scoped.len(),
-            subject_series: subject_scoped.len(),
+            subject_series: subject_scoped.len() + subject_rollups_scoped.len(),
             status,
             differences,
         },
         unexpected,
     })
+}
+
+fn expected_storage_aggregation_series(
+    bucket_start: i64,
+) -> (
+    BTreeMap<String, Vec<PointKey>>,
+    BTreeMap<String, Vec<PointKey>>,
+) {
+    let mut raw = BTreeMap::new();
+    let mut rollups = BTreeMap::new();
+    let full = [
+        "multi.avg.gauge",
+        "multi.sum.gauge",
+        "multi.min.gauge",
+        "multi.max.gauge",
+        "multi.last.gauge",
+        "multi.avgalias.gauge",
+        "multi.default.gauge",
+    ];
+    let points_for = |count: usize| -> Vec<PointKey> {
+        (0..count)
+            .map(|index| {
+                PointKey::new(
+                    bucket_start + 60 * index as i64,
+                    10.0 * (index as f64 + 1.0),
+                )
+            })
+            .collect()
+    };
+    for metric in full {
+        raw.insert(metric.to_string(), points_for(5));
+    }
+    for metric in ["multi.boundary.gauge", "multi.strict.gauge"] {
+        raw.insert(metric.to_string(), points_for(3));
+    }
+    raw.insert("multi.half.gauge".to_string(), points_for(2));
+    for (metric, value) in [
+        ("multi.avg.gauge", 30.0),
+        ("multi.sum.gauge", 150.0),
+        ("multi.min.gauge", 10.0),
+        ("multi.max.gauge", 50.0),
+        ("multi.last.gauge", 50.0),
+        ("multi.avgalias.gauge", 30.0),
+        ("multi.default.gauge", 30.0),
+        ("multi.boundary.gauge", 20.0),
+    ] {
+        rollups.insert(metric.to_string(), vec![PointKey::new(bucket_start, value)]);
+    }
+    (raw, rollups)
 }
 
 fn expected_core_series(base: i64) -> BTreeMap<String, Vec<PointKey>> {
@@ -1467,18 +1657,6 @@ fn expected_core_series(base: i64) -> BTreeMap<String, Vec<PointKey>> {
     add("pickle.tuple", &[(base - 300, 5.0)]);
     add("tags.multi;tag1=alpha;tag2=beta", &[(base - 120, 2.5)]);
     add("tags.dup;tag1=value3;tag2=value.2", &[(base - 180, 3.5)]);
-    map
-}
-
-fn expected_multi_series(base: i64) -> BTreeMap<String, Vec<PointKey>> {
-    let mut map = BTreeMap::new();
-    let mut points: Vec<PointKey> = [10.0, 20.0, 30.0, 40.0, 50.0]
-        .iter()
-        .enumerate()
-        .map(|(index, value)| PointKey::new(base - 60 * (index as i64 + 1), *value))
-        .collect();
-    points.sort();
-    map.insert("multi.rollup".to_string(), points);
     map
 }
 

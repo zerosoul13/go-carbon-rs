@@ -25,6 +25,28 @@ impl Row {
     }
 }
 
+/// A materialized lower-archive sample. `step` is the archive's
+/// `seconds_per_point`, so archive rows at the same timestamp do not collide
+/// with raw rows or with finer archives.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RollupRow {
+    pub name: String,
+    pub step: u32,
+    pub timestamp: u32,
+    pub value: f64,
+}
+
+impl RollupRow {
+    pub fn new(name: String, step: u32, timestamp: u32, value: f64) -> Self {
+        Self {
+            name,
+            step,
+            timestamp,
+            value,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct ClickHouseClient {
     agent: Agent,
@@ -64,6 +86,10 @@ impl ClickHouseClient {
 
     pub fn table(&self) -> &str {
         &self.table
+    }
+
+    pub fn rollups_table(&self) -> String {
+        format!("{}_rollups", self.table)
     }
 
     fn url(&self, query: Option<&str>) -> String {
@@ -129,6 +155,104 @@ impl ClickHouseClient {
         Ok((rows.len(), encoded.len()))
     }
 
+    /// Inserts materialized archive rows into `<table>_rollups`.
+    pub fn insert_rollup_rows(&self, rows: &[RollupRow]) -> Result<(usize, usize), String> {
+        if rows.is_empty() {
+            return Ok((0, 0));
+        }
+        let encoded = encode_rollup_rows(rows);
+        let query = format!(
+            "INSERT INTO {}.{} (metric, step, timestamp, value) FORMAT RowBinary",
+            self.database,
+            self.rollups_table()
+        );
+        let (status, text) = self.send(
+            &self.url(Some(&query)),
+            "application/octet-stream",
+            &encoded,
+        )?;
+        if status >= 400 {
+            return Err(format!("ClickHouse HTTP {status}: {}", text.trim()));
+        }
+        Ok((rows.len(), encoded.len()))
+    }
+
+    /// Reads raw table rows for one metric in `[from, until)`, collapsed with
+    /// `FINAL`. Returns `(timestamp, value, received_at_micros)` sorted by
+    /// timestamp.
+    pub fn query_metric_rows(
+        &self,
+        metric: &str,
+        from: i64,
+        until: i64,
+    ) -> Result<Vec<(u32, f64, i64)>, String> {
+        let table = self.table.clone();
+        self.query_rows_from(&table, metric, None, from, until)
+    }
+
+    /// Reads materialized archive rows for one metric archive step in
+    /// `[from, until)`, collapsed with `FINAL`.
+    pub fn query_rollup_rows(
+        &self,
+        metric: &str,
+        step: u32,
+        from: i64,
+        until: i64,
+    ) -> Result<Vec<(u32, f64, i64)>, String> {
+        let table = self.rollups_table();
+        self.query_rows_from(&table, metric, Some(step), from, until)
+    }
+
+    fn query_rows_from(
+        &self,
+        table: &str,
+        metric: &str,
+        step: Option<u32>,
+        from: i64,
+        until: i64,
+    ) -> Result<Vec<(u32, f64, i64)>, String> {
+        if from >= until {
+            return Ok(Vec::new());
+        }
+        let escaped = metric.replace('\\', "\\\\").replace('\'', "\\'");
+        let filter = match step {
+            Some(step) => format!(
+                "metric = '{escaped}' AND step = {step} AND timestamp >= toDateTime({from}) AND timestamp < toDateTime({until})"
+            ),
+            None => format!(
+                "metric = '{escaped}' AND timestamp >= toDateTime({from}) AND timestamp < toDateTime({until})"
+            ),
+        };
+        let sql = format!(
+            "SELECT toUnixTimestamp(timestamp), reinterpretAsUInt64(value), toUnixTimestamp64Micro(received_at) FROM {}.{table} FINAL WHERE {filter} ORDER BY timestamp FORMAT TabSeparated",
+            self.database
+        );
+        let text = self.execute(&sql)?;
+        let mut rows = Vec::new();
+        for line in text.lines() {
+            if line.is_empty() {
+                continue;
+            }
+            let mut parts = line.split('\t');
+            let timestamp = parts
+                .next()
+                .and_then(|value| value.parse::<i64>().ok())
+                .and_then(|value| u32::try_from(value).ok())
+                .ok_or_else(|| format!("invalid ClickHouse row timestamp in {line:?}"))?;
+            let value = parts
+                .next()
+                .and_then(|value| value.parse::<u64>().ok())
+                .map(f64::from_bits)
+                .ok_or_else(|| format!("invalid ClickHouse row value in {line:?}"))?;
+            let received_at = parts
+                .next()
+                .and_then(|value| value.parse::<i64>().ok())
+                .unwrap_or(0);
+            rows.push((timestamp, value, received_at));
+        }
+        Ok(rows)
+    }
+
     fn migrations_table(&self) -> String {
         format!("{}.go_carbon_migrations", self.database)
     }
@@ -145,26 +269,36 @@ impl ClickHouseClient {
             "SELECT migration FROM {migrations_table} FORMAT TabSeparated"
         ))?;
         let applied: HashSet<&str> = applied_text.lines().collect();
-        let migration_id = format!("{}:{}:0001_create_metrics", self.database, self.table);
-        let mut newly_applied = Vec::new();
+        let rollups_table = self.rollups_table();
         let ttl_seconds = ttl.as_secs();
-        if !applied.contains(migration_id.as_str()) {
-            self.execute(&create_metrics_table_sql(
-                &self.database,
-                &self.table,
-                ttl_seconds,
-            ))?;
-            let escaped = migration_id.replace('\\', "\\\\").replace('\'', "\\'");
-            self.execute(&format!(
-                "INSERT INTO {migrations_table} (migration) VALUES ('{escaped}')"
-            ))?;
-            newly_applied.push(migration_id);
+        let migrations = [
+            (
+                format!("{}:{}:0001_create_metrics", self.database, self.table),
+                create_metrics_table_sql(&self.database, &self.table, ttl_seconds),
+            ),
+            (
+                format!("{}:{}:0002_create_rollups", self.database, self.table),
+                create_rollups_table_sql(&self.database, &self.table, ttl_seconds),
+            ),
+        ];
+        let mut newly_applied = Vec::new();
+        for (migration_id, sql) in &migrations {
+            if !applied.contains(migration_id.as_str()) {
+                self.execute(sql)?;
+                let escaped = migration_id.replace('\\', "\\\\").replace('\'', "\\'");
+                self.execute(&format!(
+                    "INSERT INTO {migrations_table} (migration) VALUES ('{escaped}')"
+                ))?;
+                newly_applied.push(migration_id.clone());
+            }
         }
         if ttl_seconds > 0 {
-            self.execute(&format!(
-                "ALTER TABLE {}.{} MODIFY TTL timestamp + toIntervalSecond({ttl_seconds})",
-                self.database, self.table
-            ))?;
+            for table in [&self.table, &rollups_table] {
+                self.execute(&format!(
+                    "ALTER TABLE {}.{table} MODIFY TTL timestamp + toIntervalSecond({ttl_seconds})",
+                    self.database
+                ))?;
+            }
         }
         Ok(newly_applied)
     }
@@ -174,6 +308,16 @@ impl ClickHouseClient {
         self.execute(&format!(
             "SELECT 1 FROM {}.{} LIMIT 0",
             self.database, self.table
+        ))?;
+        Ok(())
+    }
+
+    /// Verifies the materialized archive table is reachable.
+    pub fn verify_rollups_table(&self) -> Result<(), String> {
+        self.execute(&format!(
+            "SELECT 1 FROM {}.{} LIMIT 0",
+            self.database,
+            self.rollups_table()
         ))?;
         Ok(())
     }
@@ -195,11 +339,40 @@ pub fn create_metrics_table_sql(database: &str, table: &str, ttl_seconds: u64) -
     )
 }
 
+pub fn create_rollups_table_sql(database: &str, table: &str, ttl_seconds: u64) -> String {
+    let ttl = if ttl_seconds > 0 {
+        format!(" TTL timestamp + toIntervalSecond({ttl_seconds}) DELETE")
+    } else {
+        String::new()
+    };
+    format!(
+        "CREATE TABLE IF NOT EXISTS {database}.{table}_rollups (\
+            metric String, \
+            step UInt32, \
+            timestamp DateTime('UTC'), \
+            value Float64, \
+            received_at DateTime64(3, 'UTC') DEFAULT now64(3)\
+        ) ENGINE = ReplacingMergeTree(received_at) PARTITION BY toYYYYMM(timestamp) ORDER BY (metric, step, timestamp){ttl} SETTINGS ttl_only_drop_parts = 1"
+    )
+}
+
 pub fn encode_rows(rows: &[Row]) -> Vec<u8> {
     let estimated = rows.iter().map(|row| row.name.len() + 4 + 8 + 2).sum();
     let mut out = Vec::with_capacity(estimated);
     for row in rows {
         encode_string(&mut out, &row.name);
+        out.extend_from_slice(&row.timestamp.to_le_bytes());
+        out.extend_from_slice(&row.value.to_le_bytes());
+    }
+    out
+}
+
+pub fn encode_rollup_rows(rows: &[RollupRow]) -> Vec<u8> {
+    let estimated = rows.iter().map(|row| row.name.len() + 4 + 4 + 8 + 2).sum();
+    let mut out = Vec::with_capacity(estimated);
+    for row in rows {
+        encode_string(&mut out, &row.name);
+        out.extend_from_slice(&row.step.to_le_bytes());
         out.extend_from_slice(&row.timestamp.to_le_bytes());
         out.extend_from_slice(&row.value.to_le_bytes());
     }
@@ -268,6 +441,25 @@ mod tests {
         // 300 = 0b1_0010_1100 -> low 7 bits 0x2c | 0x80, then 0x02
         assert_eq!(&encoded[..2], &[0xac, 0x02]);
         assert_eq!(&encoded[2..2 + 300], name.as_bytes());
+    }
+
+    #[test]
+    fn encodes_rollup_row_binary_and_schema() {
+        let rows = vec![RollupRow::new("a.b".into(), 300, 100, 30.0)];
+        let encoded = encode_rollup_rows(&rows);
+        assert_eq!(&encoded[..4], &[3, b'a', b'.', b'b']);
+        assert_eq!(&encoded[4..8], &300u32.to_le_bytes());
+        assert_eq!(&encoded[8..12], &100u32.to_le_bytes());
+        assert_eq!(&encoded[12..20], &30.0f64.to_le_bytes());
+
+        let sql = create_rollups_table_sql("graphite", "metrics", 0);
+        assert!(sql.contains("metrics_rollups"));
+        assert!(sql.contains("step UInt32"));
+        assert!(sql.contains("ORDER BY (metric, step, timestamp)"));
+        assert!(sql.contains("ReplacingMergeTree(received_at)"));
+        assert!(!sql.contains("TTL"));
+        let sql = create_rollups_table_sql("graphite", "metrics", 60);
+        assert!(sql.contains("TTL timestamp + toIntervalSecond(60) DELETE"));
     }
 
     #[test]

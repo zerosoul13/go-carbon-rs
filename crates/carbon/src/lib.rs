@@ -1,5 +1,6 @@
 //! A ClickHouse-backed drop-in slice of go-carbon.
 
+pub mod aggregation;
 pub mod clickhouse;
 pub mod config;
 pub mod duration;

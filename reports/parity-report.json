@@ -2,7 +2,7 @@
   "schema_version": 1,
   "oracle": "v0.19.1",
   "oracle_commit": "9a857e8fb988b2ca75d15669d789f617ab014328",
-  "reference_now": 1797542584,
+  "reference_now": 1797589087,
   "scenarios": [
     {
       "name": "tcp_plaintext_values",
@@ -109,17 +109,17 @@
           "expected": null,
           "oracle": [
             {
-              "timestamp": 1797542460,
+              "timestamp": 1797588960,
               "value_bits": 4751297606873776128
             }
           ],
           "subject": [
             {
-              "timestamp": 1797542460,
+              "timestamp": 1797588960,
               "value_bits": 13830554455654793216
             }
           ],
-          "counterexample": "pickle_negative_integer_value: metric deliberate.negative_value differs: left=[(1797542460,0x41efffffffe00000)] right=[(1797542460,0xbff0000000000000)]"
+          "counterexample": "pickle_negative_integer_value: metric deliberate.negative_value differs: left=[(1797588960,0x41efffffffe00000)] right=[(1797588960,0xbff0000000000000)]"
         }
       ]
     },
@@ -158,58 +158,23 @@
           "oracle": [],
           "subject": [
             {
-              "timestamp": 1797542460,
+              "timestamp": 1797588960,
               "value_bits": 4607182418800017408
             }
           ],
-          "counterexample": "retention_boundary_upstream_quirk: metric deliberate.retention_boundary differs: left=[] right=[(1797542460,0x3ff0000000000000)]"
+          "counterexample": "retention_boundary_upstream_quirk: metric deliberate.retention_boundary differs: left=[] right=[(1797588960,0x3ff0000000000000)]"
         }
       ]
     },
     {
-      "name": "multi_archive_rollups",
-      "scope": "deliberate_difference",
-      "description": "go-whisper propagates aggregates into lower archives; the ClickHouse slice stores raw rows only",
-      "expected_series": 1,
-      "oracle_series": 2,
-      "subject_series": 1,
-      "status": "documented_difference",
-      "differences": [
-        {
-          "metric": "multi.rollup",
-          "kind": "whisper_archive_rollup",
-          "expected": null,
-          "oracle": [
-            {
-              "timestamp": 1797542400,
-              "value_bits": 4626322717216342016
-            }
-          ],
-          "subject": [
-            {
-              "timestamp": 1797542280,
-              "value_bits": 4632233691727265792
-            },
-            {
-              "timestamp": 1797542340,
-              "value_bits": 4630826316843712512
-            },
-            {
-              "timestamp": 1797542400,
-              "value_bits": 4629137466983448576
-            },
-            {
-              "timestamp": 1797542460,
-              "value_bits": 4626322717216342016
-            },
-            {
-              "timestamp": 1797542520,
-              "value_bits": 4621819117588971520
-            }
-          ],
-          "counterexample": "multi_archive_rollups: oracle propagated lower-archive aggregate(s) [(1797542400,0x4034000000000000)] for multi.rollup; Rust ClickHouse stores only raw aligned rows [(1797542280,0x4049000000000000),(1797542340,0x4044000000000000),(1797542400,0x403e000000000000),(1797542460,0x4034000000000000),(1797542520,0x4024000000000000)]"
-        }
-      ]
+      "name": "storage_aggregation_rollups",
+      "scope": "in_contract",
+      "description": "storage-aggregation.conf methods and xFilesFactor reproduce go-whisper lower-archive rollups in ClickHouse",
+      "expected_series": 18,
+      "oracle_series": 18,
+      "subject_series": 18,
+      "status": "pass",
+      "differences": []
     }
   ],
   "deliberate_differences": [
@@ -219,17 +184,17 @@
       "expected": null,
       "oracle": [
         {
-          "timestamp": 1797542460,
+          "timestamp": 1797588960,
           "value_bits": 4751297606873776128
         }
       ],
       "subject": [
         {
-          "timestamp": 1797542460,
+          "timestamp": 1797588960,
           "value_bits": 13830554455654793216
         }
       ],
-      "counterexample": "pickle_negative_integer_value: metric deliberate.negative_value differs: left=[(1797542460,0x41efffffffe00000)] right=[(1797542460,0xbff0000000000000)]"
+      "counterexample": "pickle_negative_integer_value: metric deliberate.negative_value differs: left=[(1797588960,0x41efffffffe00000)] right=[(1797588960,0xbff0000000000000)]"
     },
     {
       "metric": "deliberate.negative_timestamp",
@@ -246,53 +211,19 @@
       "oracle": [],
       "subject": [
         {
-          "timestamp": 1797542460,
+          "timestamp": 1797588960,
           "value_bits": 4607182418800017408
         }
       ],
-      "counterexample": "retention_boundary_upstream_quirk: metric deliberate.retention_boundary differs: left=[] right=[(1797542460,0x3ff0000000000000)]"
-    },
-    {
-      "metric": "multi.rollup",
-      "kind": "whisper_archive_rollup",
-      "expected": null,
-      "oracle": [
-        {
-          "timestamp": 1797542400,
-          "value_bits": 4626322717216342016
-        }
-      ],
-      "subject": [
-        {
-          "timestamp": 1797542280,
-          "value_bits": 4632233691727265792
-        },
-        {
-          "timestamp": 1797542340,
-          "value_bits": 4630826316843712512
-        },
-        {
-          "timestamp": 1797542400,
-          "value_bits": 4629137466983448576
-        },
-        {
-          "timestamp": 1797542460,
-          "value_bits": 4626322717216342016
-        },
-        {
-          "timestamp": 1797542520,
-          "value_bits": 4621819117588971520
-        }
-      ],
-      "counterexample": "multi_archive_rollups: oracle propagated lower-archive aggregate(s) [(1797542400,0x4034000000000000)] for multi.rollup; Rust ClickHouse stores only raw aligned rows [(1797542280,0x4049000000000000),(1797542340,0x4044000000000000),(1797542400,0x403e000000000000),(1797542460,0x4034000000000000),(1797542520,0x4024000000000000)]"
+      "counterexample": "retention_boundary_upstream_quirk: metric deliberate.retention_boundary differs: left=[] right=[(1797588960,0x3ff0000000000000)]"
     }
   ],
   "unexpected_differences": [],
   "summary": {
-    "in_contract_scenarios": 9,
-    "in_contract_passed": 9,
+    "in_contract_scenarios": 10,
+    "in_contract_passed": 10,
     "in_contract_failed": 0,
-    "documented_differences": 4,
+    "documented_differences": 3,
     "unexpected_differences": 0
   }
 }
