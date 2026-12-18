@@ -22,6 +22,18 @@ section before tagging.
   invalid-UTF-8 plaintext/pickle drops, cache overflow, and a valid queued
   control.
 
+- Untagged metric names now normalize to the identity Graphite exposes through
+  go-carbon v0.19.1's Whisper path layout: empty dot segments collapse
+  (`dotcase.a..b` -> `dotcase.a.b`, `dotcase...c` -> `dotcase.c`), a leading
+  dot is dropped (`.qa.p.lead` -> `qa.p.lead`), literal `/` becomes `.`
+  (`qa.p.slash/x` -> `qa.p.slash.x`), and a trailing dot is preserved
+  (`dotcase.d..` -> `dotcase.d.`), with ClickHouse rows keyed by that name.
+  Tagged metrics keep their canonical tagged name. Regression unit tests, a
+  new `metric_name_normalization` parity scenario (11/11 in-contract pass),
+  and the extended adversarial cache corpus (`name-edge-dot-segments`,
+  `name-edge-leading-dot-and-slash`) cover BRO-51 and QA DEF-006; this
+  restores `DROP-ING-01` / `cache.ingest.plaintext` to Tested (proof pending).
+
 ### Added
 
 - Apply `[whisper] aggregation-file` (`storage-aggregation.conf`) for
@@ -34,8 +46,8 @@ section before tagging.
   `average`/`0.5`; raw rows in `<table>` are unchanged.
 - Oracle parity scenario `storage_aggregation_rollups` over a
   `storage-aggregation.conf` fixture, comparing raw and aggregated archive
-  values with go-carbon v0.19.1: 10/10 in-contract scenarios pass, 3 documented
-  deliberate differences, 0 unexpected differences.
+  values with go-carbon v0.19.1; the latest run passes 11/11 in-contract
+  scenarios, 3 documented deliberate differences, 0 unexpected differences.
 - Lean model `ContractProofs/Aggregation.lean` for `DROP-STO-03` aggregation
   methods, `xFilesFactor` threshold, and cascade fixtures (model scope only;
   implementation refinement pending).

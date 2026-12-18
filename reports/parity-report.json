@@ -2,7 +2,7 @@
   "schema_version": 1,
   "oracle": "v0.19.1",
   "oracle_commit": "9a857e8fb988b2ca75d15669d789f617ab014328",
-  "reference_now": 1797589087,
+  "reference_now": 1797621248,
   "scenarios": [
     {
       "name": "tcp_plaintext_values",
@@ -85,6 +85,16 @@
       "differences": []
     },
     {
+      "name": "metric_name_normalization",
+      "scope": "in_contract",
+      "description": "Untagged names map to the Whisper-path identity Graphite exposes: empty dot segments collapse, leading dots drop, slashes become dots, trailing dots stay",
+      "expected_series": 6,
+      "oracle_series": 6,
+      "subject_series": 6,
+      "status": "pass",
+      "differences": []
+    },
+    {
       "name": "invalid_inputs_and_retention_drops",
       "scope": "in_contract",
       "description": "Malformed plaintext, trailing TCP fragments, out-of-retention-only series, and bad frames produce no stored points",
@@ -109,17 +119,17 @@
           "expected": null,
           "oracle": [
             {
-              "timestamp": 1797588960,
+              "timestamp": 1797621120,
               "value_bits": 4751297606873776128
             }
           ],
           "subject": [
             {
-              "timestamp": 1797588960,
+              "timestamp": 1797621120,
               "value_bits": 13830554455654793216
             }
           ],
-          "counterexample": "pickle_negative_integer_value: metric deliberate.negative_value differs: left=[(1797588960,0x41efffffffe00000)] right=[(1797588960,0xbff0000000000000)]"
+          "counterexample": "pickle_negative_integer_value: metric deliberate.negative_value differs: left=[(1797621120,0x41efffffffe00000)] right=[(1797621120,0xbff0000000000000)]"
         }
       ]
     },
@@ -158,11 +168,11 @@
           "oracle": [],
           "subject": [
             {
-              "timestamp": 1797588960,
+              "timestamp": 1797621120,
               "value_bits": 4607182418800017408
             }
           ],
-          "counterexample": "retention_boundary_upstream_quirk: metric deliberate.retention_boundary differs: left=[] right=[(1797588960,0x3ff0000000000000)]"
+          "counterexample": "retention_boundary_upstream_quirk: metric deliberate.retention_boundary differs: left=[] right=[(1797621120,0x3ff0000000000000)]"
         }
       ]
     },
@@ -184,17 +194,17 @@
       "expected": null,
       "oracle": [
         {
-          "timestamp": 1797588960,
+          "timestamp": 1797621120,
           "value_bits": 4751297606873776128
         }
       ],
       "subject": [
         {
-          "timestamp": 1797588960,
+          "timestamp": 1797621120,
           "value_bits": 13830554455654793216
         }
       ],
-      "counterexample": "pickle_negative_integer_value: metric deliberate.negative_value differs: left=[(1797588960,0x41efffffffe00000)] right=[(1797588960,0xbff0000000000000)]"
+      "counterexample": "pickle_negative_integer_value: metric deliberate.negative_value differs: left=[(1797621120,0x41efffffffe00000)] right=[(1797621120,0xbff0000000000000)]"
     },
     {
       "metric": "deliberate.negative_timestamp",
@@ -211,17 +221,17 @@
       "oracle": [],
       "subject": [
         {
-          "timestamp": 1797588960,
+          "timestamp": 1797621120,
           "value_bits": 4607182418800017408
         }
       ],
-      "counterexample": "retention_boundary_upstream_quirk: metric deliberate.retention_boundary differs: left=[] right=[(1797588960,0x3ff0000000000000)]"
+      "counterexample": "retention_boundary_upstream_quirk: metric deliberate.retention_boundary differs: left=[] right=[(1797621120,0x3ff0000000000000)]"
     }
   ],
   "unexpected_differences": [],
   "summary": {
-    "in_contract_scenarios": 10,
-    "in_contract_passed": 10,
+    "in_contract_scenarios": 11,
+    "in_contract_passed": 11,
     "in_contract_failed": 0,
     "documented_differences": 3,
     "unexpected_differences": 0

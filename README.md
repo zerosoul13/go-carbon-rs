@@ -29,7 +29,7 @@ weighted share of catalogued, in-scope capabilities that are Proven drop-in.
 This repository is the **cache** component of that score. **Current (2026-12-18):
 2.2%** — 1 proven of 16 in-scope cache capabilities
 (`cache.config.write-strategy-rejection`, BRO-47 `DROP-CFG-02` refinement proof)
-plus 8 tested, 1 partial (`cache.ingest.plaintext`, tracked in BRO-51), 6 gap,
+plus 9 tested (including `cache.ingest.plaintext`, restored after BRO-51), 6 gap,
 and 2 out-of-scope excluded. A capability counts only when it is implemented,
 parity-tested, Lean-proven and README-visible.
 
@@ -77,8 +77,8 @@ target/debug/go-carbon-parity \
 
 Latest recorded run (commit recorded with `reports/parity-report.json`):
 
-- **10/10 in-contract scenarios pass**, **3 documented deliberate differences**, **0 unexpected differences**.
-- In-contract: TCP/UDP plaintext, alignment/duplicates, future timestamp storage, pickle protocols 0–5, multi-series/merge, string/skip handling, tag normalization, invalid inputs and retention drops, and `storage_aggregation_rollups` (`storage-aggregation.conf` methods, `xFilesFactor`, raw rows, and materialized lower-archive rollups compared with the oracle's Whisper archives).
+- **11/11 in-contract scenarios pass**, **3 documented deliberate differences**, **0 unexpected differences**.
+- In-contract: TCP/UDP plaintext, alignment/duplicates, future timestamp storage, pickle protocols 0–5, multi-series/merge, string/skip handling, tag normalization, metric-name normalization (`metric_name_normalization`: empty/leading-dot and slash names map to the Whisper-path identity Graphite exposes), invalid inputs and retention drops, and `storage_aggregation_rollups` (`storage-aggregation.conf` methods, `xFilesFactor`, raw rows, and materialized lower-archive rollups compared with the oracle's Whisper archives).
 - Deliberate differences (all documented in the report):
   1. `pickle_negative_integer_value` — upstream `og-rek` decodes pickle `BININT -1` as `4294967295`; this port preserves `-1`.
   2. `pickle_negative_timestamp` — upstream wraps a negative timestamp to `uint32` and creates an empty Whisper file; this port rejects the frame and stores nothing.
@@ -267,7 +267,7 @@ and the
 
 | Capability | Oracle (pinned version) | Rust | Evidence | Status |
 | --- | --- | --- | --- | --- |
-| Ingest plaintext records (`DROP-ING-01`) | Yes | Implemented (TCP/UDP plaintext) | Model scope only: [`ContractProofs/Model.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Model.lean) models `DROP-ING-01`; conformance signal [`plaintext-gauge`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/plaintext-gauge); parity `tcp_plaintext_values` in [`reports/parity-report.json`](reports/parity-report.json); BRO-48 adversarial corpus: NUL/over-long name drops now match, but metric names with empty dot segments (`a..b`) normalize via the oracle's Whisper path layout while ClickHouse stores raw names (tracked in BRO-51) | **Partial** |
+| Ingest plaintext records (`DROP-ING-01`) | Yes | Implemented (TCP/UDP plaintext) | Model scope only: [`ContractProofs/Model.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Model.lean) models `DROP-ING-01`; conformance signal [`plaintext-gauge`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/plaintext-gauge); parity `tcp_plaintext_values` and `metric_name_normalization` in [`reports/parity-report.json`](reports/parity-report.json); BRO-48/BRO-51 adversarial corpus: NUL/over-long name drops match and empty/leading-dot/slash metric names normalize to the oracle's Whisper-path identity (`name-edge-dot-segments`, `name-edge-leading-dot-and-slash`; BRO-51/DEF-006) | **Tested (proof pending)** |
 | Malformed-line isolation (`DROP-ING-02`) | Yes | Implemented (numeric fractional timestamps accepted and truncated to int64 seconds; non-numeric/NaN rejected) | Model scope only: [`ContractProofs/Model.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Model.lean) models `DROP-ING-02`; conformance [`malformed-lines`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/malformed-lines); parity `invalid_inputs_and_retention_drops`, `tcp_alignment_and_duplicates` in [`reports/parity-report.json`](reports/parity-report.json) | **Tested (proof pending)** |
 | Pickle protocol 2 ingest (`DROP-ING-03`) | Yes | Implemented; protocols 0–5 supported | Conformance [`pickle-ingest`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/pickle-ingest); parity protocols 0–5 in [`reports/parity-report.json`](reports/parity-report.json); no Lean model for pickle decoding yet | **Tested (proof pending)** |
 | Out-of-order / duplicate handling (`DROP-TIME-01`) | Yes | Implemented | Model scope only: [`ContractProofs/Model.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/ContractProofs/Model.lean) models `DROP-TIME-01`; conformance [`timestamp-duplicates`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/timestamp-duplicates); parity `tcp_alignment_and_duplicates` in [`reports/parity-report.json`](reports/parity-report.json) | **Tested (proof pending)** |
