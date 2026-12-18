@@ -752,14 +752,6 @@ impl Config {
             );
         }
 
-        if !self.whisper.aggregation_file.is_empty() {
-            warn(
-                "whisper.aggregation-file",
-                "validated but not applied; Whisper-style multi-archive rollups are not implemented (tracked by BRO-30; docs/contract/drop-in.md section 6)"
-                    .into(),
-            );
-        }
-
         let whisper = &self.whisper;
         if whisper.data_dir.trim_end_matches('/') != "/var/lib/graphite/whisper" {
             warn(
@@ -1616,7 +1608,7 @@ encoding = "console"
         let keys = warnings.iter().map(|w| w.key.as_str()).collect::<Vec<_>>();
         assert!(keys.contains(&"carbonserver.enabled"), "{keys:?}");
         assert!(keys.contains(&"tags.tagdb"), "{keys:?}");
-        assert!(keys.contains(&"whisper.aggregation-file"), "{keys:?}");
+        assert!(!keys.contains(&"whisper.aggregation-file"), "{keys:?}");
         assert!(keys.contains(&"common.graph-prefix"), "{keys:?}");
         assert!(keys.contains(&"logging"), "{keys:?}");
         assert!(!keys.contains(&"common.user"), "{keys:?}");
@@ -1647,13 +1639,6 @@ encoding = "console"
             carbonserver.message.contains(ADR_INERT_SETTINGS),
             "{carbonserver}"
         );
-
-        let aggregation = warnings
-            .iter()
-            .find(|w| w.key == "whisper.aggregation-file")
-            .unwrap();
-        assert!(aggregation.message.contains("BRO-30"), "{aggregation}");
-        assert!(!aggregation.message.contains("excluded"), "{aggregation}");
     }
 
     #[test]

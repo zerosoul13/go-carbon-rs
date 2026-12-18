@@ -65,8 +65,8 @@ startup.
    emit a named warning for that TOML path. Existing hard rejections stay in
    place: `enabled = false`, non-empty `quotas-file`, `compressed = true`, and
    `online-migration = true`. `schemas-file` is read for effective retention.
-   `aggregation-file` is validated and warned, but rollup semantics are owned by
-   BRO-30, not by this ADR.
+   `aggregation-file` is applied to multi-archive rollups by BRO-30
+   (`DROP-STO-03`); it is implemented, not an exclusion, and emits no warning.
 
 4. **`[persister]` section — rejected with a named startup error.**
    The pinned go-carbon v0.19.1 configuration has no `[persister]` section.
@@ -110,6 +110,6 @@ startup.
   implementation-refinement bar, adding warnings does not create a new pure
   clause obligation; if a future contract signal asserts warning text, that
   signal must be added with its own model and refinement proof.
-- `[whisper] aggregation-file` remains a single row owned by BRO-30 (rollups);
-  `[dump]` remains tracked by BRO-35; `[carbonserver]` serving remains delegated
-  to BRO-4.
+- `[whisper] aggregation-file` rollups are implemented by BRO-30
+  (`DROP-STO-03`) and are not an exclusion; `[dump]` remains tracked by BRO-35;
+  `[carbonserver]` serving remains delegated to BRO-4.
