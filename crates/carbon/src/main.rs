@@ -59,6 +59,7 @@ fn run() -> Result<(), String> {
                 Config::load_with_env(config.as_deref()).map_err(|error| error.to_string())?;
             let schema_set = config.load_schemas()?;
             let receivers = config.receiver_specs().map_err(|error| error.to_string())?;
+            print_config_warnings(&config);
             println!(
                 "config OK: {} schema(s), {} aggregation rule(s), {} receiver(s), ClickHouse {}.{} at {}",
                 schema_set.schemas.list.len(),
@@ -136,9 +137,16 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Action, String> 
     Ok(Action::Run { config })
 }
 
+fn print_config_warnings(config: &Config) {
+    for warning in config.compatibility_warnings() {
+        eprintln!("go-carbon-rs: {warning}");
+    }
+}
+
 fn run_server(config_path: Option<&str>) -> Result<(), String> {
     let config = Config::load_with_env(config_path).map_err(|error| error.to_string())?;
     let schema_set = config.load_schemas()?;
+    print_config_warnings(&config);
     let metrics = Arc::new(Metrics::new());
     let pipeline = Pipeline::new(&config, schema_set, metrics.clone())?;
 

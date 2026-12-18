@@ -43,6 +43,31 @@ impl fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
+/// A named warning for a go-carbon setting that is accepted for configuration
+/// compatibility but deliberately has no runtime effect in this ClickHouse port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigWarning {
+    pub key: String,
+    pub message: String,
+}
+
+impl ConfigWarning {
+    pub fn new(key: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for ConfigWarning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "warning: {}: {}", self.key, self.message)
+    }
+}
+
+const ADR_INERT_SETTINGS: &str = "docs/adr/0001-inert-go-carbon-config-exclusions.md";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReceiverProtocol {
     Tcp,
@@ -434,6 +459,22 @@ impl Config {
             })
             .collect::<Vec<_>>()
             .join("\n");
+        let raw: toml::Table = toml::from_str(&normalized)
+            .map_err(|error| ConfigError::new("toml", error.to_string()))?;
+        for section in ["persister", "rewriter", "rewriters"] {
+            if raw.contains_key(section) {
+                let message = if section == "persister" {
+                    format!(
+                        "unsupported section: go-carbon v0.19.1 has no [persister] section; Whisper persister options live under [whisper] and are excluded under the ClickHouse sink ({ADR_INERT_SETTINGS})"
+                    )
+                } else {
+                    format!(
+                        "unsupported section: go-carbon v0.19.1 has no metric-name rewriter configuration; rewriters are excluded ({ADR_INERT_SETTINGS})"
+                    )
+                };
+                return Err(ConfigError::new(section, message));
+            }
+        }
         let config: Config = toml::from_str(&normalized)
             .map_err(|error| ConfigError::new("toml", error.to_string()))?;
         config.validate()?;
@@ -679,6 +720,194 @@ impl Config {
             }
         }
         Ok(())
+    }
+
+    /// Named warnings for settings accepted for classic go-carbon compatibility
+    /// that are deliberately excluded under the ClickHouse sink. Settings that
+    /// equal their go-carbon defaults are not reported because choosing the
+    /// default does not request different behaviour; every non-default ignored
+    /// value produces a warning naming its TOML path and the exclusion ADR.
+    pub fn compatibility_warnings(&self) -> Vec<ConfigWarning> {
+        let mut warnings = Vec::new();
+        let adr = ADR_INERT_SETTINGS;
+        let mut warn = |key: &str, message: String| {
+            warnings.push(ConfigWarning::new(key, message));
+        };
+
+        if table_flag(&self.carbonserver, "enabled") {
+            warn(
+                "carbonserver.enabled",
+                format!(
+                    "accepted for starter-config compatibility but not served; Graphite query/render APIs are delegated to graphite-api (BRO-4) over ClickHouse ({adr})"
+                ),
+            );
+        }
+
+        if self.tags.enabled {
+            warn(
+                "tags.tagdb",
+                format!(
+                    "tagdb sync is excluded under the ClickHouse sink: tagdb-url, tagdb-timeout, tagdb-chunk-size, tagdb-update-interval, and local-dir are accepted for compatibility only; tagged-name normalization still applies and tag queries are served by graphite-api (BRO-4) ({adr})"
+                ),
+            );
+        }
+
+        if !self.whisper.aggregation_file.is_empty() {
+            warn(
+                "whisper.aggregation-file",
+                "validated but not applied; Whisper-style multi-archive rollups are not implemented (tracked by BRO-30; docs/contract/drop-in.md section 6)"
+                    .into(),
+            );
+        }
+
+        let whisper = &self.whisper;
+        if whisper.data_dir.trim_end_matches('/') != "/var/lib/graphite/whisper" {
+            warn(
+                "whisper.data-dir",
+                format!(
+                    "accepted for go-carbon compatibility but no Whisper files are written; ClickHouse ([clickhouse]) is the storage sink (Whisper persister option; {adr})"
+                ),
+            );
+        }
+        if whisper.workers != 1 {
+            warn(
+                "whisper.workers",
+                format!(
+                    "accepted for go-carbon compatibility but has no effect; ClickHouse batching uses [clickhouse] batch-size and flush-interval (Whisper persister option; {adr})"
+                ),
+            );
+        }
+        if whisper.max_updates_per_second != 0 {
+            warn(
+                "whisper.max-updates-per-second",
+                format!(
+                    "accepted for go-carbon compatibility but has no effect; ClickHouse flushes are bounded by [clickhouse] batch-size and flush-interval (Whisper persister option; {adr})"
+                ),
+            );
+        }
+        if whisper.sparse_create {
+            warn(
+                "whisper.sparse-create",
+                format!(
+                    "accepted for go-carbon compatibility but has no effect; ClickHouse does not create sparse Whisper files ({adr})"
+                ),
+            );
+        }
+        if (whisper.physical_size_factor - 0.75).abs() > f32::EPSILON {
+            warn(
+                "whisper.physical-size-factor",
+                format!(
+                    "accepted for go-carbon compatibility but has no effect under the ClickHouse sink ({adr})"
+                ),
+            );
+        }
+        if whisper.flock {
+            warn(
+                "whisper.flock",
+                format!(
+                    "accepted for go-carbon compatibility but has no effect; ClickHouse replaces Whisper file locking ({adr})"
+                ),
+            );
+        }
+        if !whisper.hash_filenames {
+            warn(
+                "whisper.hash-filenames",
+                format!(
+                    "accepted for go-carbon compatibility but has no effect; ClickHouse stores the metric name directly ({adr})"
+                ),
+            );
+        }
+        if whisper.remove_empty_file {
+            warn(
+                "whisper.remove-empty-file",
+                format!(
+                    "accepted for go-carbon compatibility but has no effect; ClickHouse replaces Whisper files ({adr})"
+                ),
+            );
+        }
+        if whisper.online_migration_rate != 5 {
+            warn(
+                "whisper.online-migration-rate",
+                format!(
+                    "accepted for go-carbon compatibility but has no effect under the ClickHouse sink; Whisper file migration is excluded ({adr})"
+                ),
+            );
+        }
+        if !whisper.online_migration_global_scope.is_empty() {
+            warn(
+                "whisper.online-migration-global-scope",
+                format!(
+                    "accepted for go-carbon compatibility but has no effect under the ClickHouse sink; Whisper file migration is excluded ({adr})"
+                ),
+            );
+        }
+
+        if self.common.logfile.is_some() {
+            warn(
+                "common.logfile",
+                format!(
+                    "accepted for go-carbon compatibility but not applied; the binary logs to stderr ({adr})"
+                ),
+            );
+        }
+        if self.common.log_level.is_some() {
+            warn(
+                "common.log-level",
+                format!(
+                    "accepted for go-carbon compatibility but not applied; the binary logs to stderr ({adr})"
+                ),
+            );
+        }
+        if self.common.graph_prefix != "carbon.agents.{host}" {
+            warn(
+                "common.graph-prefix",
+                format!(
+                    "accepted for go-carbon compatibility but internal Graphite metrics are not emitted; metrics use [prometheus] ({adr})"
+                ),
+            );
+        }
+        if self.common.metric_interval != Duration::from_secs(60) {
+            warn(
+                "common.metric-interval",
+                format!(
+                    "accepted for go-carbon compatibility but internal Graphite metrics are not emitted; metrics use [prometheus] ({adr})"
+                ),
+            );
+        }
+        if self.common.max_cpu != 1 {
+            warn(
+                "common.max-cpu",
+                format!(
+                    "accepted for go-carbon compatibility but does not limit Rust threads or CPUs ({adr})"
+                ),
+            );
+        }
+        if !self.common.user.is_empty() && self.common.user != "carbon" {
+            warn(
+                "common.user",
+                format!(
+                    "accepted for go-carbon compatibility but privilege dropping is not performed; run under a supervisor as the intended user ({adr})"
+                ),
+            );
+        }
+        if table_flag(&self.dump, "enabled") {
+            warn(
+                "dump.enabled",
+                format!(
+                    "accepted for go-carbon compatibility but USR2 dump/restore is not implemented (tracked by BRO-35; {adr})"
+                ),
+            );
+        }
+        if !self.logging.is_empty() {
+            warn(
+                "logging",
+                format!(
+                    "[[logging]] entries are accepted for go-carbon compatibility but not applied; the binary logs to stderr ({adr})"
+                ),
+            );
+        }
+
+        warnings
     }
 
     pub fn receiver_specs(&self) -> Result<Vec<ReceiverSpec>, ConfigError> {
@@ -949,6 +1178,13 @@ fn table_enabled(table: &toml::Table, section: &str) -> Result<bool, ConfigError
             .as_bool()
             .ok_or_else(|| ConfigError::new(format!("{section}.enabled"), "must be a boolean")),
     }
+}
+
+fn table_flag(table: &toml::Table, key: &str) -> bool {
+    table
+        .get(key)
+        .and_then(toml::Value::as_bool)
+        .unwrap_or(false)
 }
 
 fn is_identifier(value: &str) -> bool {
@@ -1332,6 +1568,186 @@ enabled = false
             })
             .unwrap_err();
         assert_eq!(error.key, "clickhouse.database");
+    }
+
+    #[test]
+    fn default_config_has_no_inert_warnings() {
+        let config = Config::parse_str("").unwrap();
+        assert!(config.compatibility_warnings().is_empty());
+        let config = Config::parse_str(&Config::default_config_toml()).unwrap();
+        assert!(config.compatibility_warnings().is_empty());
+    }
+
+    #[test]
+    fn reference_shaped_config_warns_for_excluded_delegations() {
+        let config = Config::parse_str(
+            r#"
+[common]
+user = ""
+graph-prefix = "carbon.agents.golden"
+
+[whisper]
+data-dir = "/var/lib/graphite/whisper"
+schemas-file = "storage-schemas.conf"
+aggregation-file = "storage-aggregation.conf"
+workers = 1
+enabled = true
+hash-filenames = true
+
+[tags]
+enabled = true
+tagdb-url = "http://graphite-web:80"
+local-dir = "/var/lib/graphite/tagging"
+tagdb-update-interval = 1
+
+[carbonserver]
+listen = "0.0.0.0:48080"
+enabled = true
+
+[[logging]]
+logger = ""
+file = "stdout"
+level = "error"
+encoding = "console"
+"#,
+        )
+        .unwrap();
+        let warnings = config.compatibility_warnings();
+        let keys = warnings.iter().map(|w| w.key.as_str()).collect::<Vec<_>>();
+        assert!(keys.contains(&"carbonserver.enabled"), "{keys:?}");
+        assert!(keys.contains(&"tags.tagdb"), "{keys:?}");
+        assert!(keys.contains(&"whisper.aggregation-file"), "{keys:?}");
+        assert!(keys.contains(&"common.graph-prefix"), "{keys:?}");
+        assert!(keys.contains(&"logging"), "{keys:?}");
+        assert!(!keys.contains(&"common.user"), "{keys:?}");
+        assert!(!keys.contains(&"whisper.data-dir"), "{keys:?}");
+
+        let tags = warnings.iter().find(|w| w.key == "tags.tagdb").unwrap();
+        for option in [
+            "tagdb-url",
+            "tagdb-timeout",
+            "tagdb-chunk-size",
+            "tagdb-update-interval",
+            "local-dir",
+        ] {
+            assert!(tags.message.contains(option), "{tags}");
+        }
+        assert!(tags.message.contains("graphite-api"), "{tags}");
+        assert!(tags.message.contains(ADR_INERT_SETTINGS), "{tags}");
+
+        let carbonserver = warnings
+            .iter()
+            .find(|w| w.key == "carbonserver.enabled")
+            .unwrap();
+        assert!(
+            carbonserver.message.contains("graphite-api"),
+            "{carbonserver}"
+        );
+        assert!(
+            carbonserver.message.contains(ADR_INERT_SETTINGS),
+            "{carbonserver}"
+        );
+
+        let aggregation = warnings
+            .iter()
+            .find(|w| w.key == "whisper.aggregation-file")
+            .unwrap();
+        assert!(aggregation.message.contains("BRO-30"), "{aggregation}");
+        assert!(!aggregation.message.contains("excluded"), "{aggregation}");
+    }
+
+    #[test]
+    fn non_default_whisper_persister_options_warn_by_name() {
+        let config = Config::parse_str(
+            r#"
+[whisper]
+enabled = true
+data-dir = "/srv/whisper"
+workers = 4
+max-updates-per-second = 100
+sparse-create = true
+physical-size-factor = 0.5
+flock = true
+hash-filenames = false
+remove-empty-file = true
+online-migration-rate = 9
+online-migration-global-scope = "xff"
+"#,
+        )
+        .unwrap();
+        let warnings = config.compatibility_warnings();
+        let keys = warnings.iter().map(|w| w.key.as_str()).collect::<Vec<_>>();
+        for expected in [
+            "whisper.data-dir",
+            "whisper.workers",
+            "whisper.max-updates-per-second",
+            "whisper.sparse-create",
+            "whisper.physical-size-factor",
+            "whisper.flock",
+            "whisper.hash-filenames",
+            "whisper.remove-empty-file",
+            "whisper.online-migration-rate",
+            "whisper.online-migration-global-scope",
+        ] {
+            assert!(keys.contains(&expected), "{expected} missing from {keys:?}");
+            let warning = warnings.iter().find(|w| w.key == expected).unwrap();
+            assert!(warning.message.contains("ClickHouse"), "{warning}");
+            assert!(warning.message.contains(ADR_INERT_SETTINGS), "{warning}");
+        }
+    }
+
+    #[test]
+    fn common_and_dump_inert_warnings_are_named() {
+        let config = Config::parse_str(
+            r#"
+[common]
+user = "graphite"
+logfile = "/var/log/go-carbon.log"
+log-level = "debug"
+graph-prefix = "carbon.custom"
+metric-interval = "10s"
+max-cpu = 4
+
+[dump]
+enabled = true
+path = "/var/lib/graphite/dump/"
+"#,
+        )
+        .unwrap();
+        let warnings = config.compatibility_warnings();
+        let keys = warnings.iter().map(|w| w.key.as_str()).collect::<Vec<_>>();
+        for expected in [
+            "common.user",
+            "common.logfile",
+            "common.log-level",
+            "common.graph-prefix",
+            "common.metric-interval",
+            "common.max-cpu",
+            "dump.enabled",
+        ] {
+            assert!(keys.contains(&expected), "{expected} missing from {keys:?}");
+            let warning = warnings.iter().find(|w| w.key == expected).unwrap();
+            assert!(warning.message.contains(ADR_INERT_SETTINGS), "{warning}");
+        }
+        let dump = warnings.iter().find(|w| w.key == "dump.enabled").unwrap();
+        assert!(dump.message.contains("BRO-35"), "{dump}");
+    }
+
+    #[test]
+    fn rewriter_and_persister_sections_are_rejected_by_name() {
+        for (body, key) in [
+            ("[persister]\nenabled = false\n", "persister"),
+            ("[rewriter]\npattern = \"^old/\"\n", "rewriter"),
+            ("[[rewriters]]\nname = \"rename\"\n", "rewriters"),
+        ] {
+            let error = Config::parse_str(body).unwrap_err();
+            assert_eq!(error.key, key);
+            assert!(error.message.contains("unsupported section"), "{error}");
+            assert!(
+                error.message.contains("inert-go-carbon-config-exclusions"),
+                "{error}"
+            );
+        }
     }
 
     #[test]

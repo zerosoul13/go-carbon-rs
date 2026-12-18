@@ -40,6 +40,15 @@ section before tagging.
   methods, `xFilesFactor` threshold, and cascade fixtures (model scope only;
   implementation refinement pending).
 
+- Explicit exclusions and named warnings for accepted-but-inert go-carbon
+  settings (BRO-32): `[carbonserver]` serving (delegated to `graphite-api-rs`),
+  `[tags]` tagdb sync, Whisper persister options, `[common]` compatibility
+  fields, `[dump]`, and `[[logging]]` now emit named warnings from startup and
+  `-check-config` instead of being silently ignored; see
+  `docs/adr/0001-inert-go-carbon-config-exclusions.md`.
+- `[persister]` and `rewriter`/`rewriters` sections are rejected with named
+  startup errors instead of a generic unknown-field error.
+
 ### Changed
 
 - Metric names containing invalid UTF-8 bytes are rejected and dropped as an
