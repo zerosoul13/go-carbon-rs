@@ -28,7 +28,9 @@ The north star for the modernization is **Verified Drop-in Coverage (VDC)**: the
 weighted share of catalogued, in-scope capabilities that are Proven drop-in.
 This repository is the **cache** component of that score. **Baseline
 (2026-12-17): 0.0%** — 0 proven of 15 in-scope cache capabilities; after
-BRO-30 that is 9 tested, 6 gap, 2 out-of-scope excluded. A capability counts only when it isimplemented, parity-tested, Lean-proven and README-visible; nothing clears the
+BRO-30 that is 9 tested, 6 gap, 2 out-of-scope excluded; after BRO-48 it is 8
+tested, 1 partial (`cache.ingest.plaintext`, tracked in BRO-51), 6 gap, 2 out-of-scope
+excluded. A capability counts only when it isimplemented, parity-tested, Lean-proven and README-visible; nothing clears the
 Lean-proof gate yet.
 
 See the [scorecard definition and movement rules](https://github.com/zerosoul13/carbon-relay-rs/blob/main/docs/scorecard/README.md)
