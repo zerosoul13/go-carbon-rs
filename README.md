@@ -2,7 +2,7 @@
 
 > **Status: `Partial slice`** — Oracle: `go-carbon` v`0.19.1` (`9a857e8fb988b2ca75d15669d789f617ab014328`). Proof last verified `2026-12-18`. Black-box parity and golden-signal conformance pass for the ingestion slice. `DROP-CFG-02` is **Proven drop-in** with a machine-checked Lean implementation-refinement proof tied to the Rust source hashes; all other Lean proofs cover the contract model only and their implementation refinement is unproven, so the component remains a Partial slice.
 
-A Rust port of the [go-carbon](https://github.com/go-graphite/go-carbon) ingestion slice with ClickHouse as the storage backend. It accepts the classic go-carbon TOML configuration and the same Carbon plaintext and pickle inputs, enforces the configured Graphite retention/future policy, writes raw rows to ClickHouse (`ReplacingMergeTree(received_at)`, `FINAL` last-write-wins), and materializes `storage-aggregation.conf` rollups into `<table>_rollups` with go-whisper aggregation and `xFilesFactor` semantics. The in-contract Black-box parity and golden-signal conformance results below pass for the ingestion slice, and the Stack repository's Lean 4 proofs check the contract model. What is **not** proved is implementation refinement (that this Rust code refines the Lean model); the Lean proofs explicitly exclude that. Not yet run against real production traffic.
+A Rust port of the [go-carbon](https://github.com/go-graphite/go-carbon) ingestion slice with ClickHouse as the storage backend. It accepts the classic go-carbon TOML configuration and the same Carbon plaintext and pickle inputs, enforces the configured Graphite retention/future policy, writes raw rows to ClickHouse (`ReplacingMergeTree(received_at)`, `FINAL` last-write-wins), and materializes `storage-aggregation.conf` rollups into `<table>_rollups` with go-whisper aggregation and `xFilesFactor` semantics. The in-contract Black-box parity and golden-signal conformance results below pass for the ingestion slice, and the Stack repository's Lean 4 proofs check the contract model. Implementation refinement (that this Rust code refines the Lean model) is Lean-proved for `DROP-CFG-02` only; all other Lean proofs cover the contract model only. Not yet run against real production traffic.
 
 ### Proof status vocabulary
 
@@ -16,7 +16,7 @@ Shared across the Brownfield component READMEs (README Proof Wall standard, BRO-
 | **Gap** | In-contract capability that is missing or mismatched; open, tracked for closure. |
 | **Out of scope** | Deliberately excluded from the drop-in claim, documented in an ADR or the drop-in contract §2. |
 
-No row in this repository is currently **Proven drop-in** (verified 2026-12-17 for BRO-14).
+One row in this repository is currently **Proven drop-in**: `DROP-CFG-02` / `cache.config.write-strategy-rejection` (BRO-47), backed by a machine-checked Lean implementation-refinement proof tied to the Rust source hashes (verified 2026-12-18, matching the published VDC scorecard). All other in-scope rows remain **Tested (proof pending)** or **Partial**.
 
 - Oracle pin: `go-graphite/go-carbon` **v0.19.1** (`9a857e8fb988b2ca75d15669d789f617ab014328`)
 - Contract: [Drop-in compatibility contract v0.2.0](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md) (v0.1.0 approved on BRO-1; v0.2.0 adds `DROP-STO-03` for BRO-30)
