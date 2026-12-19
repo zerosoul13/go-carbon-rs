@@ -265,11 +265,25 @@ impl Pipeline {
         } else {
             raw_name
         };
+        // go-carbon's Whisper persister maps untagged metric names to paths by
+        // replacing `.` with `/`, joining with the data directory, and the
+        // Whisper dump/readback path turns separators back into `.`. That is
+        // the name identity Graphite exposes, so ClickHouse must store it:
+        // empty dot segments collapse, a leading dot disappears, literal `/`
+        // becomes `.`, and a trailing dot is preserved (`dotcase.d..` ->
+        // `dotcase.d.`). Tagged metrics use the `_tagged/` layout and keep
+        // their canonical name unchanged.
+        let tagged = self.config.tags_enabled && name.contains(';');
+        let name = if tagged {
+            name
+        } else {
+            oracle_metric_name(&name)
+        };
         // go-carbon's Whisper persister drops names whose file path cannot be
         // created (NUL byte, path over 4095 bytes, or a component over 255).
         // The backend is ClickHouse here, but accepted names must match the
         // oracle so storage and later discovery agree.
-        if !metric_path_fits(&self.config.whisper_data_dir, &name) {
+        if !metric_path_fits(&self.config.whisper_data_dir, &name, tagged) {
             self.metrics
                 .record_dropped(DropReason::InvalidName, count as u64);
             return;
@@ -706,19 +720,52 @@ const MAX_METRIC_NAME_BYTES: usize = 4096;
 const MAX_WHISPER_PATH_BYTES: usize = 4095;
 const MAX_WHISPER_FILENAME_BYTES: usize = 255;
 
+/// The Whisper file path go-carbon v0.19.1 derives for an untagged metric,
+/// relative to the data directory: `filepath.Join(root, replace(metric, ".",
+/// "/") + ".wsp")` cleaned like Go's `filepath.Join`. Every literal `.` is
+/// replaced before cleaning, so Go's `Clean` only collapses leading and
+/// repeated separators here; a trailing dot becomes a trailing separator
+/// before the `.wsp` basename and is preserved.
+fn whisper_relative_path(metric: &str) -> String {
+    let replaced = metric.replace('.', "/");
+    let mut cleaned = String::with_capacity(replaced.len() + 4);
+    let mut previous_slash = true;
+    for ch in replaced.chars().chain(".wsp".chars()) {
+        if ch == '/' {
+            if previous_slash {
+                continue;
+            }
+            previous_slash = true;
+        } else {
+            previous_slash = false;
+        }
+        cleaned.push(ch);
+    }
+    cleaned
+}
+
+/// The metric name Graphite exposes after go-carbon stores an untagged metric
+/// in Whisper and the store is read back (`filepath.Rel`, drop `.wsp`, map
+/// path separators to `.`).
+fn oracle_metric_name(metric: &str) -> String {
+    let relative = whisper_relative_path(metric);
+    relative
+        .strip_suffix(".wsp")
+        .unwrap_or(&relative)
+        .replace('/', ".")
+}
+
 /// Whether go-carbon's Whisper persister would create a file for `metric`
 /// under `data_dir`. Tagged names use the hashed `_tagged/` path and always
-/// fit in practice; untagged names map dots to path separators and are joined
-/// with `.wsp`.
-fn metric_path_fits(data_dir: &str, metric: &str) -> bool {
+/// fit in practice; untagged names use the cleaned whisper relative path.
+fn metric_path_fits(data_dir: &str, metric: &str, tagged: bool) -> bool {
     if metric.as_bytes().contains(&0) {
         return false;
     }
-    if metric.contains(';') {
+    if tagged {
         return true;
     }
-    let components: Vec<&str> = metric.split('.').filter(|part| !part.is_empty()).collect();
-    let relative = format!("{}.wsp", components.join("/"));
+    let relative = whisper_relative_path(metric);
     let root = data_dir.trim_end_matches('/');
     let full = if root.is_empty() {
         relative
@@ -1438,23 +1485,130 @@ mod tests {
     #[test]
     fn rejects_metric_names_the_oracle_store_cannot_create() {
         let root = "/tmp/whisper";
-        assert!(metric_path_fits(root, &format!("long.{}", "x".repeat(250))));
-        assert!(metric_path_fits(root, &format!("long.{}", "x".repeat(251))));
-        assert!(!metric_path_fits(
-            root,
-            &format!("long.{}", "x".repeat(252))
-        ));
-        assert!(!metric_path_fits(
-            root,
-            &format!("long.{}", "x".repeat(255))
-        ));
-        assert!(metric_path_fits(root, "some.metric"));
-        assert!(!metric_path_fits(root, "some.metric\0x"));
-        assert!(!metric_path_fits(root, &"a".repeat(4097)));
-        assert!(metric_path_fits(root, "tagged.metric;host=web1;host=web2"));
         assert!(metric_path_fits(
             root,
-            &format!("a.{}", "y".repeat(255 - 4))
+            &format!("long.{}", "x".repeat(250)),
+            false
         ));
+        assert!(metric_path_fits(
+            root,
+            &format!("long.{}", "x".repeat(251)),
+            false
+        ));
+        assert!(!metric_path_fits(
+            root,
+            &format!("long.{}", "x".repeat(252)),
+            false
+        ));
+        assert!(!metric_path_fits(
+            root,
+            &format!("long.{}", "x".repeat(255)),
+            false
+        ));
+        assert!(metric_path_fits(root, "some.metric", false));
+        assert!(!metric_path_fits(root, "some.metric\0x", false));
+        assert!(!metric_path_fits(root, &"a".repeat(4097), false));
+        assert!(metric_path_fits(
+            root,
+            "tagged.metric;host=web1;host=web2",
+            true
+        ));
+        assert!(metric_path_fits(
+            root,
+            &format!("a.{}", "y".repeat(255 - 4)),
+            false
+        ));
+    }
+
+    #[test]
+    fn normalizes_untagged_metric_names_like_the_oracle_whisper_path() {
+        // Expected values are whisperdump names for go-carbon v0.19.1 files
+        // created from each input name (see BRO-51 oracle probe).
+        let cases = [
+            ("dotcase.a..b", "dotcase.a.b"),
+            ("dotcase...c", "dotcase.c"),
+            ("dotcase.d..", "dotcase.d."),
+            ("dotcase.bad..dots", "dotcase.bad.dots"),
+            ("qa..p.seg", "qa.p.seg"),
+            (".qa.p.lead", "qa.p.lead"),
+            ("qa.p.slash/x", "qa.p.slash.x"),
+            ("trail/", "trail."),
+            ("/lead/slash", "lead.slash"),
+            ("a//b", "a.b"),
+            ("a.", "a."),
+            (".a", "a"),
+            ("a/b.", "a.b."),
+            ("a..b..c", "a.b.c"),
+            ("a.b/c.d", "a.b.c.d"),
+            ("a::b", "a::b"),
+            ("a\\b", "a\\b"),
+            ("some.metric", "some.metric"),
+            ("ü..ñ", "ü.ñ"),
+            ("....a", "a"),
+            ("...", ""),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(oracle_metric_name(input), expected, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn add_batch_normalizes_oracle_visible_names_and_merges_variants() {
+        let config = test_config("http://127.0.0.1:1".into());
+        let pipeline = test_pipeline(config, Arc::new(Metrics::new()));
+        for (raw, expected) in [
+            ("dotcase.a..b", "dotcase.a.b"),
+            ("dotcase...c", "dotcase.c"),
+            ("dotcase.d..", "dotcase.d."),
+            ("qa..p.seg", "qa.p.seg"),
+            (".qa.p.lead", "qa.p.lead"),
+            ("qa.p.slash/x", "qa.p.slash.x"),
+        ] {
+            pipeline.add_batch(IngestBatch {
+                protocol: Protocol::Tcp,
+                name: raw.as_bytes().to_vec(),
+                points: vec![Point {
+                    timestamp: 60,
+                    value: 1.0,
+                }],
+            });
+            let cache = pipeline.cache.lock().unwrap();
+            assert!(
+                cache.series.contains_key(expected),
+                "{raw:?} -> {expected:?}"
+            );
+            assert!(!cache.series.contains_key(raw), "{raw:?} stored raw");
+        }
+        // Raw and oracle-normalized spellings merge into one series.
+        for raw in ["merge.a..b", "merge.a.b"] {
+            pipeline.add_batch(IngestBatch {
+                protocol: Protocol::Tcp,
+                name: raw.as_bytes().to_vec(),
+                points: vec![Point {
+                    timestamp: 120,
+                    value: 2.0,
+                }],
+            });
+        }
+        let cache = pipeline.cache.lock().unwrap();
+        assert_eq!(cache.series["merge.a.b"].len(), 2);
+    }
+
+    #[test]
+    fn tagged_metrics_keep_their_canonical_name() {
+        let mut config = test_config("http://127.0.0.1:1".into());
+        config.tags.enabled = true;
+        let pipeline = test_pipeline(config, Arc::new(Metrics::new()));
+        pipeline.add_batch(IngestBatch {
+            protocol: Protocol::Tcp,
+            name: b"tag..ged;b=2;a=1".to_vec(),
+            points: vec![Point {
+                timestamp: 60,
+                value: 1.0,
+            }],
+        });
+        let cache = pipeline.cache.lock().unwrap();
+        assert!(cache.series.contains_key("tag..ged;a=1;b=2"));
+        assert!(!cache.series.contains_key("tag.ged;a=1;b=2"));
     }
 }

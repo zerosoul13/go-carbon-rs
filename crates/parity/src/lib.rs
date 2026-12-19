@@ -203,6 +203,12 @@ const SCENARIOS: &[ScenarioSpec] = &[
         prefixes: &["tags.multi", "tags.dup", "tags.invalid"],
     },
     ScenarioSpec {
+        name: "metric_name_normalization",
+        scope: "in_contract",
+        description: "Untagged names map to the Whisper-path identity Graphite exposes: empty dot segments collapse, leading dots drop, slashes become dots, trailing dots stay",
+        prefixes: &["edge.name."],
+    },
+    ScenarioSpec {
         name: "invalid_inputs_and_retention_drops",
         scope: "in_contract",
         description: "Malformed plaintext, trailing TCP fragments, out-of-retention-only series, and bad frames produce no stored points",
@@ -1658,6 +1664,12 @@ fn expected_core_series(base: i64) -> BTreeMap<String, Vec<PointKey>> {
     add("pickle.tuple", &[(base - 300, 5.0)]);
     add("tags.multi;tag1=alpha;tag2=beta", &[(base - 120, 2.5)]);
     add("tags.dup;tag1=value3;tag2=value.2", &[(base - 180, 3.5)]);
+    add("edge.name.empty.seg", &[(base - 120, 21.0)]);
+    add("edge.name.lead.seg", &[(base - 180, 22.0)]);
+    add("edge.name.slash.seg", &[(base - 240, 23.0)]);
+    add("edge.name.trail.", &[(base - 300, 24.0)]);
+    add("edge.name.leading", &[(base - 360, 25.0)]);
+    add("edge.name.leadslash", &[(base - 420, 26.0)]);
     map
 }
 
@@ -1688,6 +1700,12 @@ fn core_tcp_payload(now: i64, base: i64) -> String {
         ),
         format!("tags.invalid;noequals 1 {}\n", base - 120),
         format!("tags.invalid;=v 1 {}\n", base - 120),
+        format!("edge.name.empty..seg 21 {}\n", base - 120),
+        format!("edge.name.lead...seg 22 {}\n", base - 180),
+        format!("edge.name.slash/seg 23 {}\n", base - 240),
+        format!("edge.name.trail.. 24 {}\n", base - 300),
+        format!(".edge.name.leading 25 {}\n", base - 360),
+        format!("/edge.name.leadslash 26 {}\n", base - 420),
         "badline\n".to_string(),
         format!("tcp.invalid.nan nan {}\n", base - 120),
         "tcp.invalid.ts 1 nan\n".to_string(),
