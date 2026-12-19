@@ -118,14 +118,20 @@ pub fn parse_plain_line(input: &[u8]) -> Result<PlainPoint, String> {
     if value.is_nan() {
         return Err(bad());
     }
-    let timestamp_f = parse_float(&line[second + 1..]).ok_or_else(bad)?;
-    if timestamp_f.is_nan() {
-        return Err(bad());
-    }
+    let timestamp_bits = parse_float(&line[second + 1..]).ok_or_else(bad)?.to_bits();
+    let decision = timestamp_policy::classify_timestamp_fields(
+        (timestamp_bits >> 63) != 0,
+        ((timestamp_bits >> 52) & 0x7ff) as u16,
+        timestamp_bits & 0x000f_ffff_ffff_ffff,
+    );
+    let timestamp = match decision {
+        timestamp_policy::TimestampDecision::Accepted(timestamp) => timestamp,
+        timestamp_policy::TimestampDecision::Rejected => return Err(bad()),
+    };
     Ok(PlainPoint {
         name: line[..first].to_vec(),
         value,
-        timestamp: go_int64(timestamp_f),
+        timestamp,
     })
 }
 

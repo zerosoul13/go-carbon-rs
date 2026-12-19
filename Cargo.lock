@@ -74,9 +74,11 @@ dependencies = [
  "config-policy",
  "crossbeam-channel",
  "regex",
+ "retention-policy",
  "serde",
  "serde_json",
  "signal-hook",
+ "timestamp-policy",
  "toml",
  "ureq",
 ]
@@ -191,6 +193,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
+name = "retention-policy"
+version = "0.1.0"
+
+[[package]]
 name = "serde"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -272,6 +278,10 @@ dependencies = [
  "quote",
  "unicode-ident",
 ]
+
+[[package]]
+name = "timestamp-policy"
+version = "0.1.0"
 
 [[package]]
 name = "toml"

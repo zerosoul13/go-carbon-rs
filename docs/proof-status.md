@@ -5,10 +5,10 @@ One row per normative clause of the stack
 with clauses owned by another component marked **Out of scope** and linked to
 the contract ownership rules. Status vocabulary is the shared README Proof Wall
 vocabulary (**Proven drop-in / Tested (proof pending) / Partial / Gap / Out of scope**).
-`DROP-CFG-02` is **Proven drop-in** via a machine-checked Lean implementation-refinement
-theorem tied to the Rust source hashes. All other clauses remain **Tested (proof
-pending)** or **Partial**: their Lean proofs cover the contract model only and
-implementation refinement is not proved.
+`DROP-CFG-02`, `DROP-ING-02`, and `DROP-TIME-02` are **Proven drop-in** via
+machine-checked Lean implementation-refinement theorems tied to the Rust source
+hashes. All other clauses remain **Tested (proof pending)** or **Partial**: their
+Lean proofs cover the contract model only and implementation refinement is not proved.
 
 What implementation refinement means, the model-to-code proof plan, cost, and
 change control are recorded in
@@ -22,10 +22,10 @@ contract clause or behavioural evidence change.
 | Clause | Requirement | Proof obligation | Lean model | Refinement | Evidence | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | `DROP-ING-01` | Plaintext gauge records are accepted and stored with timestamp and value unchanged. | refinement (stateful) | model scope only: `parse_finite_some`, `applyRecord_valid_updates`, `insert_last_write_wins` | none (model-to-code link not started) | Conformance signal `plaintext-gauge`; parity `tcp_plaintext_values`, `udp_plaintext`; BRO-48 adversarial corpus: metric names with empty dot segments differ from the oracle's Whisper path normalization (tracked in BRO-51). | **Partial** |
-| `DROP-ING-02` | Malformed plaintext lines are rejected without corrupting valid records; non-numeric and non-finite (`NaN`) timestamps are rejected, and numeric fractional timestamps are accepted and truncated to int64 seconds. | refinement (stateful) | model scope only: `nonfinite_value_rejected`, `nonnumeric_value_rejected`, `nonfinite_timestamp_rejected`, `nonnumeric_timestamp_rejected`, `fractional_timestamp_truncated`, `malformed_record_isolated`, `applyRecord_preserves_other_metric` | none (model-to-code link not started) | Conformance signal `malformed-lines`; parity `invalid_inputs_and_retention_drops`, `tcp_alignment_and_duplicates`. | **Tested (proof pending)** |
+| `DROP-ING-02` | Malformed plaintext lines are rejected without corrupting valid records; non-numeric and non-finite (`NaN`) timestamps are rejected, and numeric fractional timestamps are accepted and truncated to int64 seconds. | refinement (stateful) | `nonfinite_value_rejected`, `nonnumeric_value_rejected`, `nonfinite_timestamp_rejected`, `nonnumeric_timestamp_rejected`, `fractional_timestamp_truncated`, `malformed_record_isolated`, `applyRecord_preserves_other_metric` | `refines_DROP_ING_02` (`Refinement/TimestampPolicy.lean`; translated `RustImpl/GoCarbonRs/TimestampPolicy`; manifest `refinement-manifest.json`) | Conformance signal `malformed-lines`; parity `invalid_inputs_and_retention_drops`, `tcp_alignment_and_duplicates`; pure-core unit tests in `crates/timestamp-policy/src/lib.rs`. | **Proven drop-in** |
 | `DROP-ING-03` | Pickle protocol 2 length-prefixed framing is accepted; duplicate timestamps are last-write-wins. | refinement (stateful) | none (no Lean model for pickle decoding yet) | none (model-to-code link not started) | Conformance signal `pickle-ingest`; parity `pickle_protocols_0_to_5`, `pickle_multi_series_and_merges`, `pickle_strings_and_skips`; [`reports/parity-report.json`](../reports/parity-report.json). | **Tested (proof pending)** |
 | `DROP-TIME-01` | Out-of-order points are accepted and returned in timestamp order; duplicate timestamps are last-write-wins. | refinement (stateful) | model scope only: `insert_last_write_wins`, `insert_twice_last_wins`, `insert_dedupes_timestamp`, `effectiveSamples_sorted` | none (model-to-code link not started) | Conformance signal `timestamp-duplicates`; parity `tcp_alignment_and_duplicates`. | **Tested (proof pending)** |
-| `DROP-TIME-02` | Out-of-retention points do not overwrite or appear in queries for recent data. | refinement (stateful) | model scope only: `old_sample_not_visible`, `old_ingest_preserves_recent_value` | none (model-to-code link not started) | Conformance signal `out-of-retention`; parity `invalid_inputs_and_retention_drops`. | **Tested (proof pending)** |
+| `DROP-TIME-02` | Out-of-retention points do not overwrite or appear in queries for recent data. | refinement (stateful) | `old_sample_not_visible`, `old_ingest_preserves_recent_value`, `storage_old_point_not_rendered` | `refines_DROP_TIME_02` (`Refinement/RetentionPolicy.lean`; translated `RustImpl/GoCarbonRs/RetentionPolicy`; manifest `refinement-manifest.json`) | Conformance signal `out-of-retention`; parity `invalid_inputs_and_retention_drops`; pure-core unit tests in `crates/retention-policy/src/lib.rs`. | **Proven drop-in** |
 | `DROP-TIME-03` | Future-dated samples are not visible through render queries. | refinement (stateful) | model scope only: `future_sample_not_visible` | none (model-to-code link not started) | Conformance signal `future-clipped`; parity `tcp_future_timestamp`; render-side clamp is in graphite-api-rs. | **Tested (proof pending)** |
 | `DROP-TAG-01` | Canonical tagged names sort keys lexicographically, keep the last duplicate, and include `name` in `tags`. | refinement (pure) | model scope only: `canonical_last_duplicate_wins`, `canonical_sorted`, `canonical_web1_last_duplicate_wins`, `canonical_web1_sorted` | none (model-to-code link not started) | Conformance signal `tags-normalization`; parity `tags_normalization`. | **Tested (proof pending)** |
 | `DROP-TAG-02` | `seriesByTag` selects matching canonical series and malformed tag segments reject the record. | refinement (pure) | model scope only: `invalid_segment_rejected`, `invalid_segment_rejects_record`, `selectByTags_mem_iff`, `seriesByTag_host_web1`, `seriesByTag_invalid_name_empty` | none (model-to-code link not started) | Conformance signal `tags-normalization`; parity `tags_normalization`; `seriesByTag` query serving is owned by graphite-api-rs. | **Tested (proof pending)** |
@@ -48,8 +48,9 @@ contract clause or behavioural evidence change.
 
 Model-level Lean citations are **model scope only** and do not satisfy
 **Proven drop-in** without a machine-checked refinement proof linked to the
-Rust source; `DROP-CFG-02` has one (`refines_DROP_CFG_02`). Conformance and
-parity are executable evidence, not proof.
+Rust source; `DROP-CFG-02`, `DROP-ING-02`, and `DROP-TIME-02` have them
+(`refines_DROP_CFG_02`, `refines_DROP_ING_02`, `refines_DROP_TIME_02`).
+Conformance and parity are executable evidence, not proof.
 
 Carbonlink recent-point cache queries (`cache.carbonlink`) are an explicit
 contract §2 exclusion recorded in

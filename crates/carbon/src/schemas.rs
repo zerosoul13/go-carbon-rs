@@ -13,17 +13,7 @@ const DAYS: i64 = 86400;
 const WEEKS: i64 = 86400 * 7;
 const YEARS: i64 = 86400 * 365;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Retention {
-    pub seconds_per_point: i64,
-    pub points: i64,
-}
-
-impl Retention {
-    pub fn max_retention(&self) -> i64 {
-        self.seconds_per_point.saturating_mul(self.points)
-    }
-}
+pub use retention_policy::Retention;
 
 #[derive(Clone, Debug)]
 pub struct Schema {
@@ -54,10 +44,7 @@ impl Schema {
     }
 
     pub fn archive_index_for(&self, timestamp: i64, now: i64) -> Option<usize> {
-        let age = now.saturating_sub(timestamp);
-        self.retentions
-            .iter()
-            .position(|retention| retention.max_retention() >= age)
+        retention_policy::archive_index_for(&self.retentions, timestamp, now)
     }
 }
 
