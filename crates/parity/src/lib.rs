@@ -243,6 +243,13 @@ const SCENARIOS: &[ScenarioSpec] = &[
         expected_subject: None,
     },
     ScenarioSpec {
+        name: "pickle_protocol0_unicode_metric_name",
+        scope: "deliberate_difference",
+        description: "Protocol 0 UNICODE (V) encodes non-ASCII as raw Latin-1; Rust decodes 0xfc to UTF-8 ü while upstream og-rek replaces it with U+FFFD (protocol 2+ UTF-8 names match)",
+        prefixes: &["pk4.p0."],
+        expected_subject: None,
+    },
+    ScenarioSpec {
         name: "pickle_negative_integer_value",
         scope: "deliberate_difference",
         description: "Upstream og-rek decodes BININT -1 as 4294967295; Rust preserves -1",
@@ -1416,6 +1423,20 @@ fn run_core(
         send_frame(env.subject_pickle, &frame)?;
     }
 
+    let protocol0_unicode = encode_pickle(
+        0,
+        &[(
+            "pk4.p0.ü".to_string(),
+            vec![PicklePoint {
+                timestamp: PickleScalar::Int(base - 120),
+                value: PickleScalar::Float(8.5),
+            }],
+        )],
+        false,
+    );
+    send_frame(env.oracle_pickle, &protocol0_unicode)?;
+    send_frame(env.subject_pickle, &protocol0_unicode)?;
+
     env.wait_quiescent()?;
     let mut output = env.finish(config, now)?;
     let oracle_map = output.oracle_map(0);
@@ -2102,7 +2123,7 @@ fn encode_pickle(protocol: u8, series: &[(String, Vec<PicklePoint>)], top_tuple:
         body.push(b'(');
         if protocol == 0 {
             body.push(b'V');
-            body.extend_from_slice(name.as_bytes());
+            push_unicode_0(&mut body, name);
             body.push(b'\n');
         } else {
             push_binunicode_4(&mut body, name.as_bytes());
@@ -2146,6 +2167,27 @@ fn push_binunicode_4(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(bytes);
 }
 
+/// Python pickle protocol 0 encodes `str` with raw-unicode-escape: code points
+/// up to U+00FF are written as raw Latin-1 bytes, backslash is escaped as
+/// `\`, and larger code points use `\uXXXX` (or a UTF-16 surrogate pair).
+fn push_unicode_0(out: &mut Vec<u8>, text: &str) {
+    for ch in text.chars() {
+        let code = ch as u32;
+        if ch == '\\' {
+            out.extend_from_slice(b"\\u005c");
+        } else if code <= 0xFF {
+            out.push(code as u8);
+        } else if code <= 0xFFFF {
+            out.extend_from_slice(format!("\\u{code:04x}").as_bytes());
+        } else {
+            let mut units = [0u16; 2];
+            for unit in ch.encode_utf16(&mut units) {
+                out.extend_from_slice(format!("\\u{unit:04x}").as_bytes());
+            }
+        }
+    }
+}
+
 fn push_scalar_0(out: &mut Vec<u8>, scalar: &PickleScalar) {
     match scalar {
         PickleScalar::Int(value) => {
@@ -2165,7 +2207,7 @@ fn push_scalar_0(out: &mut Vec<u8>, scalar: &PickleScalar) {
         }
         PickleScalar::Text(value) => {
             out.push(b'V');
-            out.extend_from_slice(value.as_bytes());
+            push_unicode_0(out, value);
             out.push(b'\n');
         }
     }
@@ -2269,4 +2311,42 @@ fn send_framed_batch(port: u16, frames: &[Vec<u8>]) -> Result<(), String> {
     }
     let _ = stream.shutdown(std::net::Shutdown::Write);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protocol_zero_encoder_writes_latin1_unicode_name() {
+        let payload = encode_pickle(
+            0,
+            &[(
+                "pk4.p0.ü".to_string(),
+                vec![PicklePoint {
+                    timestamp: PickleScalar::Int(100),
+                    value: PickleScalar::Float(1.5),
+                }],
+            )],
+            false,
+        );
+        assert!(
+            payload
+                .windows(10)
+                .any(|window| window == b"Vpk4.p0.\xfc\n"),
+            "protocol-0 encoder must write the raw Latin-1 byte for ü: {payload:?}"
+        );
+        assert!(
+            !payload
+                .windows(10)
+                .any(|window| window == b"pk4.p0.\xc3\xbc")
+        );
+    }
+
+    #[test]
+    fn protocol_zero_encoder_escapes_non_latin1_code_points() {
+        let mut out = Vec::new();
+        push_unicode_0(&mut out, "ü€\\");
+        assert_eq!(out, b"\xfc\\u20ac\\u005c");
+    }
 }

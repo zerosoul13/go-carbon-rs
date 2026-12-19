@@ -683,6 +683,53 @@ mod tests {
         }
     }
 
+    /// DEF-008 / BRO-60: Python protocol 0 encodes non-ASCII characters in the
+    /// `UNICODE` (`V`) opcode as raw Latin-1 bytes (`Vpk4.p0.\xfc\n` for `ü`).
+    /// This port decodes the byte to U+00FC (`ü`, UTF-8 `c3 bc`), preserving the
+    /// name the Python client produced. Pinned go-carbon v0.19.1 (`og-rek`)
+    /// instead replaces the raw byte with U+FFFD; that difference is deliberate.
+    #[test]
+    fn decodes_protocol_zero_latin1_unicode_name_as_utf8() {
+        let payload = include_bytes!("../testdata/pickle_protocol0_unicode.bin");
+        assert_eq!(
+            payload
+                .windows(10)
+                .filter(|window| *window == b"Vpk4.p0.\xfc\n")
+                .count(),
+            1,
+            "fixture must contain the protocol-0 raw Latin-1 byte for ü: {payload:?}"
+        );
+        let parsed = parse_message(payload).unwrap();
+        assert_eq!(
+            parsed,
+            vec![PickleSeries {
+                name: "pk4.p0.ü".as_bytes().to_vec(),
+                points: vec![(100, 1.5)],
+            }]
+        );
+        assert_ne!(parsed[0].name, "pk4.p0.\u{fffd}".as_bytes());
+    }
+
+    /// Protocol 2 and later encode metric names as UTF-8, so non-ASCII names
+    /// match the oracle rather than hitting the protocol-0 Latin-1 difference.
+    #[test]
+    fn decodes_protocol_two_and_four_utf8_unicode_names() {
+        let fixtures: [&[u8]; 2] = [
+            include_bytes!("../testdata/pickle_protocol2_unicode.bin"),
+            include_bytes!("../testdata/pickle_protocol4_unicode.bin"),
+        ];
+        for payload in fixtures {
+            let parsed = parse_message(payload).unwrap();
+            assert_eq!(
+                parsed,
+                vec![PickleSeries {
+                    name: "pk4.ü.ñame".as_bytes().to_vec(),
+                    points: vec![(100, 1.5)],
+                }]
+            );
+        }
+    }
+
     #[test]
     fn handles_multi_point_series_and_consecutive_merges() {
         let parsed = parse_message(include_bytes!("../testdata/pickle_multi.bin")).unwrap();
