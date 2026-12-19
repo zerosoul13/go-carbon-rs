@@ -734,6 +734,137 @@ mod tests {
         assert!(parse_message(include_bytes!("../testdata/pickle_future.bin")).is_err());
     }
 
+    #[derive(Clone, Copy)]
+    enum Scalar {
+        Int(i128),
+        Float(f64),
+    }
+
+    fn minimal_signed_bytes(value: i128) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut remaining = value;
+        loop {
+            bytes.push((remaining & 0xff) as u8);
+            remaining >>= 8;
+            let sign_set = bytes.last().is_some_and(|byte| byte & 0x80 != 0);
+            if (remaining == 0 && !sign_set) || (remaining == -1 && sign_set) {
+                return bytes;
+            }
+        }
+    }
+
+    fn push_test_scalar(out: &mut Vec<u8>, scalar: Scalar) {
+        match scalar {
+            Scalar::Int(value) => {
+                if let Ok(value) = i32::try_from(value) {
+                    out.push(b'J');
+                    out.extend_from_slice(&value.to_le_bytes());
+                } else {
+                    let bytes = minimal_signed_bytes(value);
+                    assert!(bytes.len() <= 16, "test helper only encodes i128");
+                    out.push(0x8a);
+                    out.push(bytes.len() as u8);
+                    out.extend_from_slice(&bytes);
+                }
+            }
+            Scalar::Float(value) => {
+                out.push(b'G');
+                out.extend_from_slice(&value.to_bits().to_be_bytes());
+            }
+        }
+    }
+
+    fn encode_protocol2_point(name: &str, timestamp: Scalar, value: Scalar) -> Vec<u8> {
+        let mut out = vec![0x80, 2, b']', b'('];
+        out.push(b'X');
+        out.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        out.extend_from_slice(name.as_bytes());
+        out.push(b'(');
+        push_test_scalar(&mut out, timestamp);
+        push_test_scalar(&mut out, value);
+        out.extend_from_slice(b"tt");
+        out.push(b'a');
+        out.push(b'.');
+        out
+    }
+
+    #[test]
+    fn pins_big_integer_value_deviations() {
+        // Chosen behavior (DEF-005): Python integers outside int64 keep their
+        // arithmetic value up to f64 rounding instead of the oracle's int64
+        // wrap/truncation. Update this test and the README deliberate-deviation
+        // record together if the behavior changes.
+        let cases: [(&str, i128, f64); 5] = [
+            ("deliberate.pk.val.pos63", 1i128 << 63, 9.223372036854776e18),
+            (
+                "deliberate.pk.val.pos64m1",
+                (1i128 << 64) - 1,
+                1.8446744073709552e19,
+            ),
+            (
+                "deliberate.pk.val.pos64",
+                1i128 << 64,
+                1.8446744073709552e19,
+            ),
+            (
+                "deliberate.pk.val.pos100",
+                1i128 << 100,
+                1.2676506002282294e30,
+            ),
+            (
+                "deliberate.pk.val.neg100",
+                -(1i128 << 100),
+                -1.2676506002282294e30,
+            ),
+        ];
+        for (name, raw, expected) in cases {
+            assert_eq!(raw as f64, expected, "{name}: expected f64 value drifted");
+            let payload = encode_protocol2_point(name, Scalar::Int(100), Scalar::Int(raw));
+            let parsed = parse_message(&payload).unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert_eq!(parsed.len(), 1, "{name}");
+            assert_eq!(parsed[0].name, name.as_bytes(), "{name}");
+            assert_eq!(parsed[0].points.len(), 1, "{name}");
+            assert_eq!(parsed[0].points[0].0, 100, "{name}");
+            assert_eq!(
+                parsed[0].points[0].1.to_bits(),
+                expected.to_bits(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_big_integer_timestamps_outside_retention_domain() {
+        // Chosen behavior (DEF-005): timestamps outside 0..=u32::MAX reject the
+        // whole frame instead of wrapping into retention like the oracle.
+        let base = 1_797_618_600i64;
+        for (name, huge) in [
+            (
+                "deliberate.pk.ts.huge64",
+                (1i128 << 64) + i128::from(base - 60),
+            ),
+            (
+                "deliberate.pk.ts.big100",
+                (1i128 << 100) + i128::from(base - 60),
+            ),
+        ] {
+            let payload = encode_protocol2_point(name, Scalar::Int(huge), Scalar::Float(4.5));
+            assert_eq!(
+                parse_message(&payload).unwrap_err(),
+                "bad pickle message",
+                "{name}"
+            );
+        }
+
+        let control = encode_protocol2_point(
+            "deliberate.pk.ts.control",
+            Scalar::Int(i128::from(base - 60)),
+            Scalar::Float(4.5),
+        );
+        let parsed = parse_message(&control).unwrap();
+        assert_eq!(parsed[0].points, vec![(base - 60, 4.5)]);
+    }
+
     #[test]
     fn frame_reader_matches_length_prefix_semantics() {
         let mut framed = vec![0, 0, 0, 5];

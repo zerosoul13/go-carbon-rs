@@ -133,12 +133,23 @@ pub struct Report {
     pub summary: Summary,
 }
 
+#[derive(Debug, Clone, Copy)]
+enum ExpectedSubject {
+    Empty,
+    Single {
+        metric: &'static str,
+        timestamp_offset: i64,
+        value: f64,
+    },
+}
+
 #[derive(Debug, Clone)]
 struct ScenarioSpec {
     name: &'static str,
     scope: &'static str,
     description: &'static str,
     prefixes: &'static [&'static str],
+    expected_subject: Option<ExpectedSubject>,
 }
 
 const SCENARIOS: &[ScenarioSpec] = &[
@@ -147,24 +158,28 @@ const SCENARIOS: &[ScenarioSpec] = &[
         scope: "in_contract",
         description: "TCP plaintext values, Go float forms, negative zero, and infinities",
         prefixes: &["tcp.basic.", "tcp.float.", "tcp.edge."],
+        expected_subject: None,
     },
     ScenarioSpec {
         name: "tcp_alignment_and_duplicates",
         scope: "in_contract",
         description: "Epoch alignment and newest-timestamp/last-input duplicate resolution",
         prefixes: &["tcp.align.", "tcp.repeat"],
+        expected_subject: None,
     },
     ScenarioSpec {
         name: "tcp_future_timestamp",
         scope: "in_contract",
         description: "A future timestamp within retention is stored and aligned",
         prefixes: &["tcp.future"],
+        expected_subject: None,
     },
     ScenarioSpec {
         name: "udp_plaintext",
         scope: "in_contract",
         description: "UDP lines, invalid lines, and a trailing fragment without newline",
         prefixes: &["udp.one", "udp.after", "udp.two", "udp.trailing"],
+        expected_subject: None,
     },
     ScenarioSpec {
         name: "pickle_protocols_0_to_5",
@@ -178,6 +193,7 @@ const SCENARIOS: &[ScenarioSpec] = &[
             "pickle.p4",
             "pickle.p5",
         ],
+        expected_subject: None,
     },
     ScenarioSpec {
         name: "pickle_multi_series_and_merges",
@@ -189,24 +205,28 @@ const SCENARIOS: &[ScenarioSpec] = &[
             "pickle.other",
             "pickle.tuple",
         ],
+        expected_subject: None,
     },
     ScenarioSpec {
         name: "pickle_strings_and_skips",
         scope: "in_contract",
         description: "Numeric strings, NaN/Inf skipping, and rejected malformed shapes",
         prefixes: &["pickle.strings", "pickle.skips", "pickle.bad"],
+        expected_subject: None,
     },
     ScenarioSpec {
         name: "tags_normalization",
         scope: "in_contract",
         description: "go-carbon tagged metric ordering, duplicate-key resolution, and invalid segments",
         prefixes: &["tags.multi", "tags.dup", "tags.invalid"],
+        expected_subject: None,
     },
     ScenarioSpec {
         name: "metric_name_normalization",
         scope: "in_contract",
         description: "Untagged names map to the Whisper-path identity Graphite exposes: empty dot segments collapse, leading dots drop, slashes become dots, trailing dots stay",
         prefixes: &["edge.name."],
+        expected_subject: None,
     },
     ScenarioSpec {
         name: "invalid_inputs_and_retention_drops",
@@ -220,24 +240,105 @@ const SCENARIOS: &[ScenarioSpec] = &[
             "pickle.bad",
             "tags.invalid",
         ],
+        expected_subject: None,
     },
     ScenarioSpec {
         name: "pickle_negative_integer_value",
         scope: "deliberate_difference",
         description: "Upstream og-rek decodes BININT -1 as 4294967295; Rust preserves -1",
         prefixes: &["deliberate.negative_value"],
+        expected_subject: Some(ExpectedSubject::Single {
+            metric: "deliberate.negative_value",
+            timestamp_offset: -120,
+            value: -1.0,
+        }),
     },
     ScenarioSpec {
         name: "pickle_negative_timestamp",
         scope: "deliberate_difference",
         description: "Upstream wraps a negative timestamp to uint32 and creates an empty Whisper file; Rust rejects the frame",
         prefixes: &["deliberate.negative_timestamp"],
+        expected_subject: Some(ExpectedSubject::Empty),
+    },
+    ScenarioSpec {
+        name: "pickle_bigint_value_2p63",
+        scope: "deliberate_difference",
+        description: "Upstream wraps value 2**63 to int64 (-9.223372036854776e18); Rust preserves 9.223372036854776e18",
+        prefixes: &["deliberate.pk.val.pos63$"],
+        expected_subject: Some(ExpectedSubject::Single {
+            metric: "deliberate.pk.val.pos63",
+            timestamp_offset: -120,
+            value: 9.223372036854776e18,
+        }),
+    },
+    ScenarioSpec {
+        name: "pickle_bigint_value_2p64m1",
+        scope: "deliberate_difference",
+        description: "Upstream truncates value 2**64-1 to int64 (-1.0); Rust preserves 1.8446744073709552e19",
+        prefixes: &["deliberate.pk.val.pos64m1$"],
+        expected_subject: Some(ExpectedSubject::Single {
+            metric: "deliberate.pk.val.pos64m1",
+            timestamp_offset: -120,
+            value: 1.8446744073709552e19,
+        }),
+    },
+    ScenarioSpec {
+        name: "pickle_bigint_value_2p64",
+        scope: "deliberate_difference",
+        description: "Upstream truncates value 2**64 to int64 (0.0); Rust preserves 1.8446744073709552e19",
+        prefixes: &["deliberate.pk.val.pos64$"],
+        expected_subject: Some(ExpectedSubject::Single {
+            metric: "deliberate.pk.val.pos64",
+            timestamp_offset: -120,
+            value: 1.8446744073709552e19,
+        }),
+    },
+    ScenarioSpec {
+        name: "pickle_bigint_value_2p100",
+        scope: "deliberate_difference",
+        description: "Upstream truncates value 2**100 to int64 (0.0); Rust preserves 1.2676506002282294e30",
+        prefixes: &["deliberate.pk.val.pos100$"],
+        expected_subject: Some(ExpectedSubject::Single {
+            metric: "deliberate.pk.val.pos100",
+            timestamp_offset: -120,
+            value: 1.2676506002282294e30,
+        }),
+    },
+    ScenarioSpec {
+        name: "pickle_bigint_value_neg2p100",
+        scope: "deliberate_difference",
+        description: "Upstream truncates value -2**100 to int64 (0.0); Rust preserves -1.2676506002282294e30",
+        prefixes: &["deliberate.pk.val.neg100$"],
+        expected_subject: Some(ExpectedSubject::Single {
+            metric: "deliberate.pk.val.neg100",
+            timestamp_offset: -120,
+            value: -1.2676506002282294e30,
+        }),
+    },
+    ScenarioSpec {
+        name: "pickle_bigint_timestamp_2p64",
+        scope: "deliberate_difference",
+        description: "Upstream wraps timestamp 2**64 + T to in-retention int64 time and stores it; Rust rejects the frame",
+        prefixes: &["deliberate.pk.ts.huge64$"],
+        expected_subject: Some(ExpectedSubject::Empty),
+    },
+    ScenarioSpec {
+        name: "pickle_bigint_timestamp_2p100",
+        scope: "deliberate_difference",
+        description: "Upstream wraps timestamp 2**100 + T to in-retention int64 time and stores it; Rust rejects the frame",
+        prefixes: &["deliberate.pk.ts.big100$"],
+        expected_subject: Some(ExpectedSubject::Empty),
     },
     ScenarioSpec {
         name: "retention_boundary_upstream_quirk",
         scope: "deliberate_difference",
         description: "Upstream go-whisper drops an entire batch when the oldest point is outside retention; Rust keeps in-retention points",
         prefixes: &["deliberate.retention_boundary"],
+        expected_subject: Some(ExpectedSubject::Single {
+            metric: "deliberate.retention_boundary",
+            timestamp_offset: -120,
+            value: 1.0,
+        }),
     },
 ];
 
@@ -257,7 +358,13 @@ pub fn run(config: &RunConfig) -> Result<Report, String> {
         let mut unexpected = Vec::new();
         for scenario in &scenarios {
             if scenario.scope == "deliberate_difference" {
-                deliberate.extend(scenario.differences.iter().cloned());
+                for difference in &scenario.differences {
+                    if scenario.status == "fail" || difference.kind == "subject_behavior_drift" {
+                        unexpected.push(difference.clone());
+                    } else {
+                        deliberate.push(difference.clone());
+                    }
+                }
             } else if scenario.status != "pass" {
                 unexpected.extend(scenario.differences.iter().cloned());
             }
@@ -1262,6 +1369,53 @@ fn run_core(
     send_frame(env.oracle_pickle, &negative_timestamp)?;
     send_frame(env.subject_pickle, &negative_timestamp)?;
 
+    for (name, value) in [
+        ("deliberate.pk.val.pos63", 1i128 << 63),
+        ("deliberate.pk.val.pos64m1", (1i128 << 64) - 1),
+        ("deliberate.pk.val.pos64", 1i128 << 64),
+        ("deliberate.pk.val.pos100", 1i128 << 100),
+        ("deliberate.pk.val.neg100", -(1i128 << 100)),
+    ] {
+        let frame = encode_pickle(
+            2,
+            &[(
+                name.to_string(),
+                vec![PicklePoint {
+                    timestamp: PickleScalar::Int(base - 120),
+                    value: PickleScalar::BigInt(value),
+                }],
+            )],
+            false,
+        );
+        send_frame(env.oracle_pickle, &frame)?;
+        send_frame(env.subject_pickle, &frame)?;
+    }
+
+    for (name, timestamp) in [
+        (
+            "deliberate.pk.ts.huge64",
+            (1i128 << 64) + i128::from(base - 60),
+        ),
+        (
+            "deliberate.pk.ts.big100",
+            (1i128 << 100) + i128::from(base - 60),
+        ),
+    ] {
+        let frame = encode_pickle(
+            2,
+            &[(
+                name.to_string(),
+                vec![PicklePoint {
+                    timestamp: PickleScalar::BigInt(timestamp),
+                    value: PickleScalar::Float(4.5),
+                }],
+            )],
+            false,
+        );
+        send_frame(env.oracle_pickle, &frame)?;
+        send_frame(env.subject_pickle, &frame)?;
+    }
+
     env.wait_quiescent()?;
     let mut output = env.finish(config, now)?;
     let oracle_map = output.oracle_map(0);
@@ -1277,13 +1431,23 @@ fn run_core(
         let differs = if spec.scope == "in_contract" {
             compare_in_contract(&oracle_scoped, &subject_scoped, &expected_scoped, spec.name)
         } else {
-            compare_deliberate(
+            let mut differences = compare_deliberate(
                 spec.name,
                 &oracle_scoped,
                 &subject_scoped,
                 &oracle_names,
                 spec.prefixes,
-            )
+            );
+            if let Some(expectation) = spec.expected_subject {
+                let expected_subject =
+                    filter_map(&expected_subject_map(expectation, base), spec.prefixes);
+                differences.extend(compare_subject_expectation(
+                    spec.name,
+                    &expected_subject,
+                    &subject_scoped,
+                ));
+            }
+            differences
         };
         let scope_text = spec.scope.to_string();
         let status = if spec.scope == "in_contract" {
@@ -1292,6 +1456,11 @@ fn run_core(
             } else {
                 "fail".to_string()
             }
+        } else if differs
+            .iter()
+            .any(|difference| difference.kind == "subject_behavior_drift")
+        {
+            "fail".to_string()
         } else if differs.is_empty() {
             "parity_observed".to_string()
         } else {
@@ -1327,7 +1496,10 @@ fn filter_map(
         let base = normalize_scenario_prefix(name);
         if prefixes
             .iter()
-            .any(|prefix| base.starts_with(prefix) || name.starts_with(prefix))
+            .any(|prefix| match prefix.strip_suffix('$') {
+                Some(exact) => base == exact || name == exact,
+                None => base.starts_with(prefix) || name.starts_with(prefix),
+            })
         {
             out.insert(name.clone(), points.clone());
         }
@@ -1388,6 +1560,55 @@ fn compare_in_contract(
                     key,
                     &expected_points,
                     &subject_points,
+                ),
+            });
+        }
+    }
+    differences
+}
+
+fn expected_subject_map(
+    expectation: ExpectedSubject,
+    base: i64,
+) -> BTreeMap<String, Vec<PointKey>> {
+    let mut map = BTreeMap::new();
+    if let ExpectedSubject::Single {
+        metric,
+        timestamp_offset,
+        value,
+    } = expectation
+    {
+        map.insert(
+            metric.to_string(),
+            vec![PointKey::new(base + timestamp_offset, value)],
+        );
+    }
+    map
+}
+
+fn compare_subject_expectation(
+    scenario: &str,
+    expected: &BTreeMap<String, Vec<PointKey>>,
+    actual: &BTreeMap<String, Vec<PointKey>>,
+) -> Vec<Difference> {
+    let mut keys: BTreeSet<&String> = BTreeSet::new();
+    keys.extend(expected.keys());
+    keys.extend(actual.keys());
+    let mut differences = Vec::new();
+    for key in keys {
+        let expected_points = expected.get(key).cloned().unwrap_or_default();
+        let actual_points = actual.get(key).cloned().unwrap_or_default();
+        if expected_points != actual_points {
+            let actual_text = format_points(&actual_points);
+            differences.push(Difference {
+                metric: key.clone(),
+                kind: "subject_behavior_drift".to_string(),
+                expected: Some(expected_points.clone()),
+                oracle: Vec::new(),
+                subject: actual_points,
+                counterexample: format!(
+                    "{scenario}: subject behavior drift for {key}: expected={} actual={actual_text}",
+                    format_points(&expected_points)
                 ),
             });
         }
@@ -1733,6 +1954,7 @@ fn core_udp_payload(base: i64) -> String {
 #[derive(Debug, Clone)]
 enum PickleScalar {
     Int(i64),
+    BigInt(i128),
     Float(f64),
     Text(String),
 }
@@ -1931,6 +2153,11 @@ fn push_scalar_0(out: &mut Vec<u8>, scalar: &PickleScalar) {
             out.extend_from_slice(value.to_string().as_bytes());
             out.push(b'\n');
         }
+        PickleScalar::BigInt(value) => {
+            out.push(b'I');
+            out.extend_from_slice(value.to_string().as_bytes());
+            out.push(b'\n');
+        }
         PickleScalar::Float(value) => {
             out.push(b'F');
             out.extend_from_slice(format!("{value:?}").as_bytes());
@@ -1944,19 +2171,40 @@ fn push_scalar_0(out: &mut Vec<u8>, scalar: &PickleScalar) {
     }
 }
 
+fn minimal_signed_bytes(value: i128) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut remaining = value;
+    loop {
+        bytes.push((remaining & 0xff) as u8);
+        remaining >>= 8;
+        let sign_set = bytes.last().is_some_and(|byte| byte & 0x80 != 0);
+        if (remaining == 0 && !sign_set) || (remaining == -1 && sign_set) {
+            return bytes;
+        }
+    }
+}
+
+fn push_pickle_int(out: &mut Vec<u8>, value: i128) {
+    if let Ok(i32_value) = i32::try_from(value) {
+        out.push(b'J');
+        out.extend_from_slice(&i32_value.to_le_bytes());
+        return;
+    }
+    let bytes = minimal_signed_bytes(value);
+    if bytes.len() <= usize::from(u8::MAX) {
+        out.push(0x8a);
+        out.push(bytes.len() as u8);
+    } else {
+        out.push(0x8b);
+        out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    }
+    out.extend_from_slice(&bytes);
+}
+
 fn push_scalar(out: &mut Vec<u8>, scalar: &PickleScalar, protocol: u8) {
     match scalar {
-        PickleScalar::Int(value) => {
-            if let Ok(i32_value) = i32::try_from(*value) {
-                out.push(b'J');
-                out.extend_from_slice(&i32_value.to_le_bytes());
-            } else {
-                out.push(0x8a);
-                let bytes = value.to_le_bytes();
-                out.push(bytes.len() as u8);
-                out.extend_from_slice(&bytes);
-            }
-        }
+        PickleScalar::Int(value) => push_pickle_int(out, i128::from(*value)),
+        PickleScalar::BigInt(value) => push_pickle_int(out, *value),
         PickleScalar::Float(value) => {
             out.push(b'G');
             out.extend_from_slice(&value.to_bits().to_be_bytes());

@@ -86,6 +86,21 @@ section before tagging.
   counter instead of the generic `invalid` series, and plaintext/pickle
   regression tests pin the behavior. NUL-byte and over-long names refused by
   the oracle's Whisper writer remain dropped alike.
+
+- Document pickle big-integer coercion divergences (DEF-005) as deliberate
+  deviations: Python integer values decoded within the subject's `i128` range
+  preserve their arithmetic value (nearest `f64`) instead of the oracle's
+  int64 wrap/truncation, and integer timestamps outside `0..=u32::MAX` reject
+  the whole frame instead of wrapping into retention. Added seven oracle
+  parity deliberate scenarios (`pickle_bigint_value_2p63`,
+  `pickle_bigint_value_2p64m1`, `pickle_bigint_value_2p64`,
+  `pickle_bigint_value_2p100`, `pickle_bigint_value_neg2p100`,
+  `pickle_bigint_timestamp_2p64`, `pickle_bigint_timestamp_2p100`) with
+  subject-behavior expectations, plus unit tests
+  `pins_big_integer_value_deviations` and
+  `rejects_big_integer_timestamps_outside_retention_domain`. Parity result:
+  10/10 in-contract scenarios pass, 10 documented deliberate differences,
+  0 unexpected differences.
 - `/readyz` is now write-aware instead of a `SELECT 1` ping: it returns `503`
   with a reason while ClickHouse schema preparation is pending, while the last
   flush is failing (for example wrong table, permissions, or disk errors), or
