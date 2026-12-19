@@ -160,6 +160,15 @@ cost than the oracle. No drop-in or performance claim beyond this measured
 environment and configuration is made; the port remains **Partial — Tested
 (proof pending)**.
 
+**Cache flush ordering (DEF-017, BRO-204):** under the stack's default
+`[cache] max-size = 1000000` and `write-strategy = "max"`, a 352,000-series /
+1,408,000-point plaintext load against an instant mock ClickHouse previously
+saturated the cache and rejected 293,759 points as `queue_full` with the pinned
+build. The incrementally indexed build accepts and writes all 1,408,000 points
+with `queue_full = 0`, draining in ~10 s; pop order and written rows are
+unchanged, so no compatibility-matrix status or proof claim moves. This is
+measured in the mock-ClickHouse harness, not a Go-oracle benchmark.
+
 Soak (180 s at 10k lines/s = 1.8M lines, then 10 s / 100k post-restart):
 **PASS** — 1,900,002 unique rows stored (all sent lines plus in-retention
 probes), zero write errors, zero rejections except the two expected stale
@@ -182,7 +191,7 @@ Existing go-carbon TOML sections are parsed with `deny_unknown_fields` and kebab
 | --- | --- |
 | `[common]` | Accepted. `metric-endpoint = ""` or `"local"` only; built-in metrics are served by `[prometheus]`. Other fields (`user`, `logfile`, `log-level`, `graph-prefix`, `metric-interval`, `max-cpu`) are accepted for compatibility and excluded under [ADR 0001](docs/adr/0001-inert-go-carbon-config-exclusions.md); non-default values emit named warnings. |
 | `[whisper]` | Accepted as configuration compatibility (`data-dir`, `schemas-file`, `aggregation-file`, `workers`, `enabled`, `hash-filenames`, …). `schemas-file` is loaded and `aggregation-file` is parsed and applied to multi-archive rollups (`average`/`avg`, `sum`, `min`, `max`, `last`, `xFilesFactor`, and per-metric regex rules in file order); an empty `aggregation-file` uses the go-carbon default `average`/`0.5`. `enabled = false`, `quotas-file`, `compressed = true`, and `online-migration = true` are rejected with named errors; `xffMigration`/`aggregationMethodMigration` keys are accepted but only affect the rejected online migration path. Whisper persister options (`data-dir`, `workers`, `max-updates-per-second`, `sparse-create`, `physical-size-factor`, `flock`, `hash-filenames`, `remove-empty-file`, `online-migration-rate`, `online-migration-global-scope`) are accepted and excluded under [ADR 0001](docs/adr/0001-inert-go-carbon-config-exclusions.md); non-default values emit named warnings. |
-| `[cache]` | `write-strategy = "max"`, `"sorted"`, or `"noop"`; other values are rejected with a diagnostic containing `write-strategy` and `support only`. `bloom-size` other than 0 is rejected. |
+| `[cache]` | `write-strategy = "max"`, `"sorted"`, or `"noop"`; other values are rejected with a diagnostic containing `write-strategy` and `support only`. `max` flushes the longest series first and `sorted` the earliest first timestamp first (deterministic name tie-break), selected through an incrementally maintained ordered index rather than a full series-map scan per pop (DEF-017, BRO-204; regression tests `max_strategy_pops_by_length_without_full_map_scan` and `sorted_strategy_pops_by_first_timestamp_without_full_map_scan` in [`crates/carbon/src/pipeline.rs`](crates/carbon/src/pipeline.rs)). `bloom-size` other than 0 is rejected. |
 | `[tcp]`, `[udp]`, `[pickle]`, `[[receiver.*]]` | Listeners with go-carbon framing semantics. `tcp.compression` and non-TCP/UDP/pickle receiver protocols are rejected by name. |
 | `[tags]` | Accepted; tagged metric normalization is applied when `enabled = true` (canonical key ordering, last duplicate wins, invalid segments rejected). `tagdb-url`, `tagdb-timeout`, `tagdb-chunk-size`, `tagdb-update-interval`, and `local-dir` are accepted but tagdb sync is excluded ([ADR 0001](docs/adr/0001-inert-go-carbon-config-exclusions.md)); when `enabled = true`, a named `tags.tagdb` warning is emitted. Tag queries are served by `graphite-api-rs` from ClickHouse (BRO-4). |
 | `[carbonserver]` | **Accepted for starter-config compatibility but not served** by this binary; Graphite query/render APIs are provided by `graphite-api` (BRO-4) against ClickHouse. When `enabled = true`, a named `carbonserver.enabled` warning is emitted ([ADR 0001](docs/adr/0001-inert-go-carbon-config-exclusions.md)). |
