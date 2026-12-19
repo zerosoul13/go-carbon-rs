@@ -66,3 +66,14 @@ of storing raw bytes. These pre-queue drops do not increment
 queued in `Pipeline::add_batch` (DEF-011). Regression tests cover plaintext and
 pickle (`crates/carbon/src/input.rs`); NUL-byte and over-long names the oracle's
 Whisper writer refuses remain dropped alike.
+
+Cache flush selection for `[cache] write-strategy = "max"` and `"sorted"` uses
+an incrementally maintained ordered index in `CacheState` instead of scanning
+the full series map on every cache pop (DEF-017, BRO-204). Pop order and the
+deterministic name tie-break are unchanged, so no contract clause status or
+Lean proof claim moves; regression tests
+`max_strategy_pops_by_length_without_full_map_scan`,
+`sorted_strategy_pops_by_first_timestamp_without_full_map_scan`, and
+`max_strategy_index_tracks_adds_and_requeues` in
+`crates/carbon/src/pipeline.rs` pin order parity and the non-scanning path. The
+352k-series `queue_full` reproduction is recorded in `CHANGELOG.md`.

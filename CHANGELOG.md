@@ -10,6 +10,17 @@ section before tagging.
 
 ### Fixed
 
+- `write-strategy = "max"` (and `"sorted"`) now select the next series to flush
+  through an incrementally maintained ordered index instead of scanning the
+  full series map on every cache pop while holding the cache lock (DEF-017,
+  BRO-204). Pop ordering is unchanged: `max` remains longest series first with
+  the same deterministic name tie-break, and `sorted` remains earliest first
+  timestamp first with the same tie-break. A regression test asserts that
+  popping never performs a full-map scan and that popped order matches the
+  previous selector. Reproducing the 352,000-series / 1,408,000-point mock
+  ClickHouse load that previously produced 293,759 `queue_full` rejections now
+  accepts and writes all 1,408,000 points with `queue_full` = 0.
+
 - `brownfield_ingest_points_accepted_total` now counts only points that passed
   receiver parse, pipeline validation, and cache insertion into the ClickHouse
   queue, matching the shared metrics contract (DEF-011). The increment moved

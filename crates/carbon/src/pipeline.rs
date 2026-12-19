@@ -1,5 +1,6 @@
 //! In-memory cache, tag normalization, schema matching, retention, alignment, and ClickHouse batching.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -38,7 +39,6 @@ struct PipelineConfig {
     tags_enabled: bool,
     whisper_data_dir: String,
     max_cache_size: u64,
-    write_strategy: WriteStrategy,
     batch_size: usize,
     flush_interval: Duration,
     connect_retries: usize,
@@ -47,9 +47,201 @@ struct PipelineConfig {
     auto_migrate: bool,
 }
 
+/// Series storage with a test-only probe for full-map scans. The `max` and
+/// `sorted` write strategies keep an ordered index in `CacheState` so popping
+/// a series never walks every entry under the cache lock.
+struct SeriesMap {
+    inner: BTreeMap<Arc<str>, Vec<Point>>,
+}
+
+impl SeriesMap {
+    fn get_mut(&mut self, name: &str) -> Option<&mut Vec<Point>> {
+        self.inner.get_mut(name)
+    }
+
+    fn insert(&mut self, name: Arc<str>, points: Vec<Point>) {
+        self.inner.insert(name, points);
+    }
+
+    fn remove(&mut self, name: &str) -> Option<Vec<Point>> {
+        self.inner.remove(name)
+    }
+
+    fn first_key(&self) -> Option<Arc<str>> {
+        self.inner.keys().next().cloned()
+    }
+
+    fn clear(&mut self) {
+        self.inner.clear();
+    }
+
+    /// Iterates the whole map. Kept out of the flush hot path: `max` and
+    /// `sorted` use `SeriesOrder`, and the regression tests assert this is
+    /// never called while popping series.
+    #[allow(dead_code)]
+    fn iter(&self) -> impl Iterator<Item = (&Arc<str>, &Vec<Point>)> {
+        #[cfg(test)]
+        test_scan_probe::record_full_map_iter();
+        self.inner.iter()
+    }
+
+    #[cfg(test)]
+    fn contains_key(&self, name: &str) -> bool {
+        self.inner.contains_key(name)
+    }
+
+    #[cfg(test)]
+    fn index(&self, name: &str) -> &Vec<Point> {
+        &self.inner[name]
+    }
+}
+
+#[cfg(test)]
+mod test_scan_probe {
+    use std::cell::Cell;
+
+    thread_local! {
+        static FULL_MAP_ITERATIONS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub fn record_full_map_iter() {
+        FULL_MAP_ITERATIONS.with(|count| count.set(count.get() + 1));
+    }
+
+    pub fn reset() {
+        FULL_MAP_ITERATIONS.with(|count| count.set(0));
+    }
+
+    pub fn count() -> usize {
+        FULL_MAP_ITERATIONS.with(Cell::get)
+    }
+}
+
+/// Incremental write ordering over `CacheState::series`, mirrored into the
+/// series map on every insert, requeue, and pop. `Max` orders ascending by
+/// `(len, Reverse(name))` so `pop_last()` returns the longest series with the
+/// lexicographically smallest name breaking ties, matching the previous
+/// full-map `max_by` selector. `Sorted` orders ascending by
+/// `(first_timestamp, name)` so `pop_first()` matches the previous `min_by`.
+enum SeriesOrder {
+    Max(BTreeSet<(usize, Reverse<Arc<str>>)>),
+    Sorted(BTreeSet<(Option<i64>, Arc<str>)>),
+    Noop,
+}
+
+impl SeriesOrder {
+    fn new(strategy: WriteStrategy) -> Self {
+        match strategy {
+            WriteStrategy::Max => Self::Max(BTreeSet::new()),
+            WriteStrategy::Sorted => Self::Sorted(BTreeSet::new()),
+            WriteStrategy::Noop => Self::Noop,
+        }
+    }
+
+    fn remove(&mut self, name: &Arc<str>, len: usize, first: Option<i64>) {
+        match self {
+            Self::Max(index) => {
+                index.remove(&(len, Reverse(name.clone())));
+            }
+            Self::Sorted(index) => {
+                index.remove(&(first, name.clone()));
+            }
+            Self::Noop => {}
+        }
+    }
+
+    fn insert(&mut self, name: &Arc<str>, len: usize, first: Option<i64>) {
+        match self {
+            Self::Max(index) => {
+                index.insert((len, Reverse(name.clone())));
+            }
+            Self::Sorted(index) => {
+                index.insert((first, name.clone()));
+            }
+            Self::Noop => {}
+        }
+    }
+
+    fn clear(&mut self) {
+        match self {
+            Self::Max(index) => index.clear(),
+            Self::Sorted(index) => index.clear(),
+            Self::Noop => {}
+        }
+    }
+}
+
 struct CacheState {
-    series: BTreeMap<String, Vec<Point>>,
+    series: SeriesMap,
+    order: SeriesOrder,
     size: u64,
+}
+
+impl CacheState {
+    fn new(strategy: WriteStrategy) -> Self {
+        Self {
+            series: SeriesMap {
+                inner: BTreeMap::new(),
+            },
+            order: SeriesOrder::new(strategy),
+            size: 0,
+        }
+    }
+
+    fn add_series(&mut self, name: String, points: Vec<Point>) {
+        let key: Arc<str> = Arc::from(name);
+        if let Some(existing) = self.series.get_mut(&key) {
+            let old_len = existing.len();
+            let old_first = existing.first().map(|point| point.timestamp);
+            existing.extend(points);
+            let new_len = existing.len();
+            let new_first = existing.first().map(|point| point.timestamp);
+            self.order.remove(&key, old_len, old_first);
+            self.order.insert(&key, new_len, new_first);
+        } else {
+            let len = points.len();
+            let first = points.first().map(|point| point.timestamp);
+            self.series.insert(key.clone(), points);
+            self.order.insert(&key, len, first);
+        }
+    }
+
+    fn requeue_series(&mut self, name: String, points: Vec<Point>) {
+        let key: Arc<str> = Arc::from(name);
+        if let Some(existing) = self.series.get_mut(&key) {
+            let old_len = existing.len();
+            let old_first = existing.first().map(|point| point.timestamp);
+            let new_len = points.len() + old_len;
+            let new_first = points.first().map(|point| point.timestamp).or(old_first);
+            let mut combined = points;
+            combined.append(existing);
+            *existing = combined;
+            self.order.remove(&key, old_len, old_first);
+            self.order.insert(&key, new_len, new_first);
+        } else {
+            let len = points.len();
+            let first = points.first().map(|point| point.timestamp);
+            self.series.insert(key.clone(), points);
+            self.order.insert(&key, len, first);
+        }
+    }
+
+    fn pop_series(&mut self) -> Option<(String, Vec<Point>)> {
+        let key = match &mut self.order {
+            SeriesOrder::Max(index) => index.pop_last().map(|(_, Reverse(key))| key)?,
+            SeriesOrder::Sorted(index) => index.pop_first().map(|(_, key)| key)?,
+            SeriesOrder::Noop => self.series.first_key()?,
+        };
+        let points = self.series.remove(&key)?;
+        self.size = self.size.saturating_sub(points.len() as u64);
+        Some((key.to_string(), points))
+    }
+
+    fn clear(&mut self) {
+        self.series.clear();
+        self.order.clear();
+        self.size = 0;
+    }
 }
 
 #[derive(Default)]
@@ -102,7 +294,6 @@ impl Pipeline {
                 tags_enabled: config.tags.enabled,
                 whisper_data_dir: config.whisper.data_dir.clone(),
                 max_cache_size: config.cache.max_size,
-                write_strategy,
                 batch_size: config.clickhouse.batch_size,
                 flush_interval: config.clickhouse.flush_interval,
                 connect_retries: config.clickhouse.connect_retries,
@@ -113,10 +304,7 @@ impl Pipeline {
             schemas,
             clickhouse,
             metrics,
-            cache: Mutex::new(CacheState {
-                series: BTreeMap::new(),
-                size: 0,
-            }),
+            cache: Mutex::new(CacheState::new(write_strategy)),
             readiness: Mutex::new(ReadinessState::default()),
         }))
     }
@@ -297,7 +485,7 @@ impl Pipeline {
                     .record_dropped(DropReason::CacheOverflow, count as u64);
                 return;
             }
-            cache.series.entry(name).or_default().extend(batch.points);
+            cache.add_series(name, batch.points);
             cache.size += count as u64;
         }
         self.metrics.cache_added(count as i64);
@@ -314,31 +502,7 @@ impl Pipeline {
 
     fn pop_series(&self) -> Option<(String, Vec<Point>)> {
         let mut cache = lock_cache(&self.cache);
-        let key = match self.config.write_strategy {
-            WriteStrategy::Max => cache
-                .series
-                .iter()
-                .max_by(|(left_key, left), (right_key, right)| {
-                    left.len()
-                        .cmp(&right.len())
-                        .then_with(|| right_key.cmp(left_key))
-                })
-                .map(|(key, _)| key.clone())?,
-            WriteStrategy::Sorted => cache
-                .series
-                .iter()
-                .min_by(|(left_key, left), (right_key, right)| {
-                    let left_time = left.first().map(|point| point.timestamp);
-                    let right_time = right.first().map(|point| point.timestamp);
-                    left_time
-                        .cmp(&right_time)
-                        .then_with(|| left_key.cmp(right_key))
-                })
-                .map(|(key, _)| key.clone())?,
-            WriteStrategy::Noop => cache.series.keys().next().cloned()?,
-        };
-        let points = cache.series.remove(&key)?;
-        cache.size = cache.size.saturating_sub(points.len() as u64);
+        let (key, points) = cache.pop_series()?;
         let count = points.len();
         drop(cache);
         self.metrics.cache_popped(count as i64);
@@ -352,13 +516,7 @@ impl Pipeline {
             for (name, points) in winners {
                 total += points.len();
                 let added = points.len() as u64;
-                if let Some(existing) = cache.series.get_mut(&name) {
-                    let mut combined = points;
-                    combined.append(existing);
-                    *existing = combined;
-                } else {
-                    cache.series.insert(name, points);
-                }
+                cache.requeue_series(name, points);
                 cache.size += added;
             }
         }
@@ -513,8 +671,7 @@ impl Pipeline {
     pub fn discard_pending(&self) -> u64 {
         let mut cache = lock_cache(&self.cache);
         let points = cache.size;
-        cache.series.clear();
-        cache.size = 0;
+        cache.clear();
         drop(cache);
         self.metrics
             .record_dropped(DropReason::ShutdownUnflushed, points);
@@ -1100,6 +1257,141 @@ mod tests {
         );
     }
 
+    fn seed_series(pipeline: &Pipeline, name: &str, count: usize, first_timestamp: i64) {
+        let points = (0..count)
+            .map(|offset| Point {
+                timestamp: first_timestamp + offset as i64,
+                value: 1.0,
+            })
+            .collect();
+        pipeline.add_batch(IngestBatch {
+            protocol: Protocol::Tcp,
+            name: name.as_bytes().to_vec(),
+            points,
+        });
+    }
+
+    #[test]
+    fn max_strategy_pops_by_length_without_full_map_scan() {
+        let pipeline = test_pipeline(
+            test_config("http://127.0.0.1:1".into()),
+            Arc::new(Metrics::new()),
+        );
+        let mut expected: Vec<(String, usize)> = Vec::new();
+        for index in 0..2_000usize {
+            let name = format!("metric.{index:05}");
+            let len = (index % 23) + 1;
+            seed_series(&pipeline, &name, len, 100);
+            expected.push((name, len));
+        }
+        // Explicit length ties exercise the deterministic name tie-break.
+        for name in ["tie.b", "tie.a", "tie.c"] {
+            seed_series(&pipeline, name, 7, 100);
+            expected.push((name.to_string(), 7));
+        }
+        expected.sort_by(|(left_name, left_len), (right_name, right_len)| {
+            right_len
+                .cmp(left_len)
+                .then_with(|| left_name.cmp(right_name))
+        });
+
+        test_scan_probe::reset();
+        let mut popped = Vec::with_capacity(expected.len());
+        while let Some((name, points)) = pipeline.pop_series() {
+            popped.push((name, points.len()));
+        }
+
+        assert_eq!(
+            test_scan_probe::count(),
+            0,
+            "max pop must use the ordered index, not a full series-map scan"
+        );
+        assert_eq!(popped, expected);
+        assert_eq!(pipeline.cache_len(), 0);
+    }
+
+    #[test]
+    fn max_strategy_index_tracks_adds_and_requeues() {
+        let pipeline = test_pipeline(
+            test_config("http://127.0.0.1:1".into()),
+            Arc::new(Metrics::new()),
+        );
+        seed_series(&pipeline, "a", 2, 100);
+        seed_series(&pipeline, "b", 1, 100);
+        seed_series(&pipeline, "a", 2, 200);
+        test_scan_probe::reset();
+        let (name, points) = pipeline.pop_series().unwrap();
+        assert_eq!(name, "a");
+        assert_eq!(points.len(), 4);
+        assert_eq!(test_scan_probe::count(), 0);
+        assert_eq!(pipeline.pop_series().unwrap().0, "b");
+        assert!(pipeline.pop_series().is_none());
+
+        seed_series(&pipeline, "c", 1, 100);
+        seed_series(&pipeline, "d", 3, 100);
+        pipeline.requeue(BTreeMap::from([
+            ("c".to_string(), vec![test_point(50), test_point(51)]),
+            ("d".to_string(), vec![test_point(50)]),
+        ]));
+        test_scan_probe::reset();
+        assert_eq!(pipeline.pop_series().unwrap().0, "d");
+        assert_eq!(pipeline.pop_series().unwrap().0, "c");
+        assert_eq!(test_scan_probe::count(), 0);
+    }
+
+    #[test]
+    fn sorted_strategy_pops_by_first_timestamp_without_full_map_scan() {
+        let mut config = test_config("http://127.0.0.1:1".into());
+        config.cache.write_strategy = "sorted".into();
+        let pipeline = test_pipeline(config, Arc::new(Metrics::new()));
+        let mut expected: Vec<(String, usize, i64)> = Vec::new();
+        for index in 0..1_500usize {
+            let name = format!("sorted.{index:05}");
+            let first_timestamp = 1_000 + ((index * 37) % 101) as i64;
+            let len = (index % 13) + 1;
+            seed_series(&pipeline, &name, len, first_timestamp);
+            expected.push((name, len, first_timestamp));
+        }
+        for name in ["sorted-tie.b", "sorted-tie.a"] {
+            seed_series(&pipeline, name, 3, 1_000);
+            expected.push((name.to_string(), 3, 1_000));
+        }
+        // Extending a series keeps its original first timestamp.
+        seed_series(&pipeline, "sorted.first", 2, 1);
+        seed_series(&pipeline, "sorted.first", 1, 5_000);
+        expected.push(("sorted.first".to_string(), 3, 1));
+        // Requeue prepends points, so the series' first timestamp moves.
+        seed_series(&pipeline, "sorted.requeued", 2, 9_999);
+        pipeline.requeue(BTreeMap::from([(
+            "sorted.requeued".to_string(),
+            vec![test_point(2), test_point(3)],
+        )]));
+        expected.push(("sorted.requeued".to_string(), 4, 2));
+
+        expected.sort_by(|(left_name, _, left_first), (right_name, _, right_first)| {
+            left_first
+                .cmp(right_first)
+                .then_with(|| left_name.cmp(right_name))
+        });
+        let expected: Vec<(String, usize)> = expected
+            .into_iter()
+            .map(|(name, len, _)| (name, len))
+            .collect();
+
+        test_scan_probe::reset();
+        let mut popped = Vec::with_capacity(expected.len());
+        while let Some((name, points)) = pipeline.pop_series() {
+            popped.push((name, points.len()));
+        }
+
+        assert_eq!(
+            test_scan_probe::count(),
+            0,
+            "sorted pop must use the ordered index, not a full series-map scan"
+        );
+        assert_eq!(popped, expected);
+    }
+
     #[test]
     fn failed_flush_requeues_points_and_preserves_backlog() {
         let (url, requests, server) = fake_server(vec![500, 200]);
@@ -1591,7 +1883,7 @@ mod tests {
             });
         }
         let cache = pipeline.cache.lock().unwrap();
-        assert_eq!(cache.series["merge.a.b"].len(), 2);
+        assert_eq!(cache.series.index("merge.a.b").len(), 2);
     }
 
     #[test]
