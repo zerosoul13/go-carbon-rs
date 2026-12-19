@@ -40,6 +40,58 @@ section before tagging.
   methods, `xFilesFactor` threshold, and cascade fixtures (model scope only;
   implementation refinement pending).
 
+- Explicit exclusions and named warnings for accepted-but-inert go-carbon
+  settings (BRO-32): `[carbonserver]` serving (delegated to `graphite-api-rs`),
+  `[tags]` tagdb sync, Whisper persister options, `[common]` compatibility
+  fields, `[dump]`, and `[[logging]]` now emit named warnings from startup and
+  `-check-config` instead of being silently ignored; see
+  `docs/adr/0001-inert-go-carbon-config-exclusions.md`.
+- `[persister]` and `rewriter`/`rewriters` sections are rejected with named
+  startup errors instead of a generic unknown-field error.
+- Apply `[whisper] aggregation-file` (`storage-aggregation.conf`) for
+  multi-archive schemas: match rules in file order, aggregate with
+  `average`/`avg`, `sum`, `min`, `max`, or `last`, enforce `xFilesFactor` at
+  go-whisper's `float32` boundary, cascade like go-whisper, and materialize
+  lower-archive rows in ClickHouse `<table>_rollups` keyed by
+  `(metric, step, timestamp)` with `ReplacingMergeTree(received_at)` and
+  `FINAL`. An empty aggregation file uses the go-carbon default
+  `average`/`0.5`; raw rows in `<table>` are unchanged.
+- Oracle parity scenario `storage_aggregation_rollups` over a
+  `storage-aggregation.conf` fixture, comparing raw and aggregated archive
+  values with go-carbon v0.19.1: 10/10 in-contract scenarios pass, 3 documented
+  deliberate differences, 0 unexpected differences.
+- Lean model `ContractProofs/Aggregation.lean` for `DROP-STO-03` aggregation
+  methods, `xFilesFactor` threshold, and cascade fixtures (model scope only;
+  implementation refinement pending).
+
+### Changed
+
+- Metric names containing invalid UTF-8 bytes are rejected and dropped as an
+  out-of-domain input (DEF-007): ClickHouse `String` columns and the Graphite
+  HTTP/JSON query API are UTF-8, so raw non-UTF-8 names are never stored even
+  though the pinned oracle writes raw-byte Whisper files. Drops are exposed by
+  the named `brownfield_ingest_points_rejected_total{reason="invalid_name"}`
+  counter instead of the generic `invalid` series, and plaintext/pickle
+  regression tests pin the behavior. NUL-byte and over-long names refused by
+  the oracle's Whisper writer remain dropped alike.
+- `/readyz` is now write-aware instead of a `SELECT 1` ping: it returns `503`
+  with a reason while ClickHouse schema preparation is pending, while the last
+  flush is failing (for example wrong table, permissions, or disk errors), or
+  when the configured table probe fails, and recovers automatically after the
+  next successful flush (BRO-52). The Prometheus HTTP server now starts before
+  schema preparation, startup retry logging is throttled (attempts 10, 20,
+  ...), and regression tests cover the false-green `SELECT 1` succeeds /
+  `INSERT` fails case.
+- Documented carbonlink recent-point cache queries as out of scope
+  (`docs/adr/0001-carbonlink-out-of-scope.md`); `[carbonlink] enabled = true`
+  now fails configuration validation and startup with the named
+  `carbonlink.enabled` error, while disabled sections remain accepted for
+  reference-config compatibility. Recent points are read by `graphite-api-rs`
+  directly from ClickHouse, bounded by `[clickhouse] flush-interval` (default 1s).
+- Drop-in compatibility contract bumped to v0.2.0 with the `DROP-STO-03`
+  storage-aggregation clause; the old `multi_archive_rollups` deliberate
+  difference is closed.
+
 ### Changed
 
 - Metric names containing invalid UTF-8 bytes are rejected and dropped as an
