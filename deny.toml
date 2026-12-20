@@ -1,0 +1,19 @@
+# Dependency advisories, licences, bans and sources (BRO-216).
+# Policy matches carbon-relay-rs; `allow-wildcard-paths` permits internal
+# workspace path dependencies without published versions, and
+# `unused-allowed-license` keeps the shared allow-list stable as deps change.
+[advisories]
+yanked = "deny"
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "CDLA-Permissive-2.0", "Zlib"]
+unused-allowed-license = "allow"
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
