@@ -8,42 +8,7 @@ section before tagging.
 
 ## [Unreleased]
 
-### Fixed
-
-- `write-strategy = "max"` (and `"sorted"`) now select the next series to flush
-  through an incrementally maintained ordered index instead of scanning the
-  full series map on every cache pop while holding the cache lock (DEF-017,
-  BRO-204). Pop ordering is unchanged: `max` remains longest series first with
-  the same deterministic name tie-break, and `sorted` remains earliest first
-  timestamp first with the same tie-break. A regression test asserts that
-  popping never performs a full-map scan and that popped order matches the
-  previous selector. Reproducing the 352,000-series / 1,408,000-point mock
-  ClickHouse load that previously produced 293,759 `queue_full` rejections now
-  accepts and writes all 1,408,000 points with `queue_full` = 0.
-
-- `brownfield_ingest_points_accepted_total` now counts only points that passed
-  receiver parse, pipeline validation, and cache insertion into the ClickHouse
-  queue, matching the shared metrics contract (DEF-011). The increment moved
-  from the TCP/UDP/pickle receivers into `Pipeline::add_batch`; pre-queue drops
-  (`invalid_name`, `tags_normalize`, `cache_overflow`) no longer raise accepted
-  and are counted only in `brownfield_ingest_points_rejected_total{reason=...}`.
-  Post-queue alignment and shutdown drops still count as accepted and are also
-  recorded by rejection reason; actual writes remain in
-  `brownfield_ingest_clickhouse_rows_written_total`. Regression tests pin
-  invalid-UTF-8 plaintext/pickle drops, cache overflow, and a valid queued
-  control.
-
-- Untagged metric names now normalize to the identity Graphite exposes through
-  go-carbon v0.19.1's Whisper path layout: empty dot segments collapse
-  (`dotcase.a..b` -> `dotcase.a.b`, `dotcase...c` -> `dotcase.c`), a leading
-  dot is dropped (`.qa.p.lead` -> `qa.p.lead`), literal `/` becomes `.`
-  (`qa.p.slash/x` -> `qa.p.slash.x`), and a trailing dot is preserved
-  (`dotcase.d..` -> `dotcase.d.`), with ClickHouse rows keyed by that name.
-  Tagged metrics keep their canonical tagged name. Regression unit tests, a
-  new `metric_name_normalization` parity scenario (11/11 in-contract pass),
-  and the extended adversarial cache corpus (`name-edge-dot-segments`,
-  `name-edge-leading-dot-and-slash`) cover BRO-51 and QA DEF-006; this
-  restores `DROP-ING-01` / `cache.ingest.plaintext` to Tested (proof pending).
+## [0.1.0] - 2026-12-20
 
 ### Added
 
@@ -94,7 +59,50 @@ section before tagging.
   methods, `xFilesFactor` threshold, and cascade fixtures (model scope only;
   implementation refinement pending).
 
+
+- Rust ingestion slice for `go-carbon` with classic TOML configuration parsing,
+  Carbon plaintext TCP/UDP and pickle inputs, tag normalization, effective
+  retention/future clipping, and ClickHouse `ReplacingMergeTree` writes.
+- Black-box oracle parity harness (`crates/parity`) pinned to `go-carbon`
+  v0.19.1 (`9a857e8fb988b2ca75d15669d789f617ab014328`): 9/9 in-contract
+  scenarios pass, 4 deliberate differences documented in
+  `reports/parity-report.json`.
+- Shared Prometheus metric contract (`brownfield_ingest_*`), `/health`,
+  `/healthz`, `/readyz`, metric smoke script, and CI gates.
+- Golden-signal conformance evidence: combined Rust stack passes 16/16 starter
+  signals in local evidence (`graphite-rs-stack/reports/local/go-carbon-rs.json`).
+- Release gate integration: tag workflow
+  `.github/workflows/release.yml` calls the shared
+  `graphite-rs-stack/.github/workflows/component-release.yml` gate.
+
 ### Changed
+
+- Metric names containing invalid UTF-8 bytes are rejected and dropped as an
+  out-of-domain input (DEF-007): ClickHouse `String` columns and the Graphite
+  HTTP/JSON query API are UTF-8, so raw non-UTF-8 names are never stored even
+  though the pinned oracle writes raw-byte Whisper files. Drops are exposed by
+  the named `brownfield_ingest_points_rejected_total{reason="invalid_name"}`
+  counter instead of the generic `invalid` series, and plaintext/pickle
+  regression tests pin the behavior. NUL-byte and over-long names refused by
+  the oracle's Whisper writer remain dropped alike.
+- `/readyz` is now write-aware instead of a `SELECT 1` ping: it returns `503`
+  with a reason while ClickHouse schema preparation is pending, while the last
+  flush is failing (for example wrong table, permissions, or disk errors), or
+  when the configured table probe fails, and recovers automatically after the
+  next successful flush (BRO-52). The Prometheus HTTP server now starts before
+  schema preparation, startup retry logging is throttled (attempts 10, 20,
+  ...), and regression tests cover the false-green `SELECT 1` succeeds /
+  `INSERT` fails case.
+- Documented carbonlink recent-point cache queries as out of scope
+  (`docs/adr/0001-carbonlink-out-of-scope.md`); `[carbonlink] enabled = true`
+  now fails configuration validation and startup with the named
+  `carbonlink.enabled` error, while disabled sections remain accepted for
+  reference-config compatibility. Recent points are read by `graphite-api-rs`
+  directly from ClickHouse, bounded by `[clickhouse] flush-interval` (default 1s).
+- Drop-in compatibility contract bumped to v0.2.0 with the `DROP-STO-03`
+  storage-aggregation clause; the old `multi_archive_rollups` deliberate
+  difference is closed.
+
 
 - CI quality-gate parity (BRO-216): stack checkouts in `.github/workflows/ci.yml`
   and the reusable release workflow caller in `.github/workflows/release.yml`
@@ -146,49 +154,41 @@ section before tagging.
   storage-aggregation clause; the old `multi_archive_rollups` deliberate
   difference is closed.
 
-### Changed
 
-- Metric names containing invalid UTF-8 bytes are rejected and dropped as an
-  out-of-domain input (DEF-007): ClickHouse `String` columns and the Graphite
-  HTTP/JSON query API are UTF-8, so raw non-UTF-8 names are never stored even
-  though the pinned oracle writes raw-byte Whisper files. Drops are exposed by
-  the named `brownfield_ingest_points_rejected_total{reason="invalid_name"}`
-  counter instead of the generic `invalid` series, and plaintext/pickle
-  regression tests pin the behavior. NUL-byte and over-long names refused by
-  the oracle's Whisper writer remain dropped alike.
-- `/readyz` is now write-aware instead of a `SELECT 1` ping: it returns `503`
-  with a reason while ClickHouse schema preparation is pending, while the last
-  flush is failing (for example wrong table, permissions, or disk errors), or
-  when the configured table probe fails, and recovers automatically after the
-  next successful flush (BRO-52). The Prometheus HTTP server now starts before
-  schema preparation, startup retry logging is throttled (attempts 10, 20,
-  ...), and regression tests cover the false-green `SELECT 1` succeeds /
-  `INSERT` fails case.
-- Documented carbonlink recent-point cache queries as out of scope
-  (`docs/adr/0001-carbonlink-out-of-scope.md`); `[carbonlink] enabled = true`
-  now fails configuration validation and startup with the named
-  `carbonlink.enabled` error, while disabled sections remain accepted for
-  reference-config compatibility. Recent points are read by `graphite-api-rs`
-  directly from ClickHouse, bounded by `[clickhouse] flush-interval` (default 1s).
-- Drop-in compatibility contract bumped to v0.2.0 with the `DROP-STO-03`
-  storage-aggregation clause; the old `multi_archive_rollups` deliberate
-  difference is closed.
+### Fixed
 
-## [0.1.0] - 2026-12-17
+- `write-strategy = "max"` (and `"sorted"`) now select the next series to flush
+  through an incrementally maintained ordered index instead of scanning the
+  full series map on every cache pop while holding the cache lock (DEF-017,
+  BRO-204). Pop ordering is unchanged: `max` remains longest series first with
+  the same deterministic name tie-break, and `sorted` remains earliest first
+  timestamp first with the same tie-break. A regression test asserts that
+  popping never performs a full-map scan and that popped order matches the
+  previous selector. Reproducing the 352,000-series / 1,408,000-point mock
+  ClickHouse load that previously produced 293,759 `queue_full` rejections now
+  accepts and writes all 1,408,000 points with `queue_full` = 0.
 
-### Added
+- `brownfield_ingest_points_accepted_total` now counts only points that passed
+  receiver parse, pipeline validation, and cache insertion into the ClickHouse
+  queue, matching the shared metrics contract (DEF-011). The increment moved
+  from the TCP/UDP/pickle receivers into `Pipeline::add_batch`; pre-queue drops
+  (`invalid_name`, `tags_normalize`, `cache_overflow`) no longer raise accepted
+  and are counted only in `brownfield_ingest_points_rejected_total{reason=...}`.
+  Post-queue alignment and shutdown drops still count as accepted and are also
+  recorded by rejection reason; actual writes remain in
+  `brownfield_ingest_clickhouse_rows_written_total`. Regression tests pin
+  invalid-UTF-8 plaintext/pickle drops, cache overflow, and a valid queued
+  control.
 
-- Rust ingestion slice for `go-carbon` with classic TOML configuration parsing,
-  Carbon plaintext TCP/UDP and pickle inputs, tag normalization, effective
-  retention/future clipping, and ClickHouse `ReplacingMergeTree` writes.
-- Black-box oracle parity harness (`crates/parity`) pinned to `go-carbon`
-  v0.19.1 (`9a857e8fb988b2ca75d15669d789f617ab014328`): 9/9 in-contract
-  scenarios pass, 4 deliberate differences documented in
-  `reports/parity-report.json`.
-- Shared Prometheus metric contract (`brownfield_ingest_*`), `/health`,
-  `/healthz`, `/readyz`, metric smoke script, and CI gates.
-- Golden-signal conformance evidence: combined Rust stack passes 16/16 starter
-  signals in local evidence (`graphite-rs-stack/reports/local/go-carbon-rs.json`).
-- Release gate integration: tag workflow
-  `.github/workflows/release.yml` calls the shared
-  `graphite-rs-stack/.github/workflows/component-release.yml` gate.
+- Untagged metric names now normalize to the identity Graphite exposes through
+  go-carbon v0.19.1's Whisper path layout: empty dot segments collapse
+  (`dotcase.a..b` -> `dotcase.a.b`, `dotcase...c` -> `dotcase.c`), a leading
+  dot is dropped (`.qa.p.lead` -> `qa.p.lead`), literal `/` becomes `.`
+  (`qa.p.slash/x` -> `qa.p.slash.x`), and a trailing dot is preserved
+  (`dotcase.d..` -> `dotcase.d.`), with ClickHouse rows keyed by that name.
+  Tagged metrics keep their canonical tagged name. Regression unit tests, a
+  new `metric_name_normalization` parity scenario (11/11 in-contract pass),
+  and the extended adversarial cache corpus (`name-edge-dot-segments`,
+  `name-edge-leading-dot-and-slash`) cover BRO-51 and QA DEF-006; this
+  restores `DROP-ING-01` / `cache.ingest.plaintext` to Tested (proof pending).
+
