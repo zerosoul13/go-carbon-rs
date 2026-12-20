@@ -14,7 +14,9 @@ permissions:
 
 jobs:
   release:
-    uses: zerosoul13/graphite-rs-stack/.github/workflows/component-release.yml@main
+    # Fixed stack revision shared with the CI stack checkouts (BRO-216).
+    uses: zerosoul13/graphite-rs-stack/.github/workflows/component-release.yml@288f5bb121dcafa59b10f9b1547309d2bcfe6be9
     with:
       component: go-carbon-rs
       tag: ${{ github.ref_name }}
+      stack-ref: 288f5bb121dcafa59b10f9b1547309d2bcfe6be9

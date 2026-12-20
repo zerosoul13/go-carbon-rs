@@ -96,6 +96,15 @@ section before tagging.
 
 ### Changed
 
+- CI quality-gate parity (BRO-216): stack checkouts in `.github/workflows/ci.yml`
+  and the reusable release workflow caller in `.github/workflows/release.yml`
+  are pinned to the fixed `graphite-rs-stack` commit
+  `288f5bb121dcafa59b10f9b1547309d2bcfe6be9` instead of `main`; `deny.toml`
+  plus a `cargo-deny` CI step check advisories, licences, bans and sources; and
+  a `container-smoke` job builds the image with the stack's
+  `docker/go-carbon-rs.Dockerfile` and runs `scripts/container_smoke.sh`
+  against ClickHouse. No proof or capability claim changes.
+
 - Metric names containing invalid UTF-8 bytes are rejected and dropped as an
   out-of-domain input (DEF-007): ClickHouse `String` columns and the Graphite
   HTTP/JSON query API are UTF-8, so raw non-UTF-8 names are never stored even

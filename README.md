@@ -59,6 +59,23 @@ Prometheus metric smoke check (contract names/labels/buckets plus a live workloa
 python3 scripts/metric_smoke.py --url http://127.0.0.1:9100/metrics --send 127.0.0.1:2003
 ```
 
+Dependency advisory, licence, ban and source check (matches CI; uses `deny.toml`):
+
+```bash
+cargo deny check
+```
+
+Container smoke (builds the image from a fixed `graphite-rs-stack` checkout's
+`docker/go-carbon-rs.Dockerfile` for this commit, runs it against ClickHouse,
+and verifies `/readyz`, the Prometheus contract, plaintext ingest and stored
+ClickHouse rows; requires Docker and a reachable ClickHouse):
+
+```bash
+docker build --build-arg GO_CARBON_RS_REF="$(git rev-parse HEAD)" \
+  -f stack/docker/go-carbon-rs.Dockerfile -t go-carbon-rs:ci .
+GO_CARBON_RS_IMAGE=go-carbon-rs:ci ./scripts/container_smoke.sh
+```
+
 ### Oracle parity harness
 
 Builds `go-carbon v0.19.1` plus a Whisper dump helper, runs the Go oracle and the Rust subject over identical TCP/UDP/pickle inputs, and compares Whisper contents with ClickHouse rows.
