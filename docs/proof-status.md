@@ -1,7 +1,7 @@
 # Proof status by contract clause (go-carbon-rs)
 
 One row per normative clause of the stack
-[drop-in contract v0.4.0](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md),
+[drop-in contract v0.1.0](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md),
 with clauses owned by another component marked **Out of scope** and linked to
 the contract ownership rules. Status vocabulary is the shared README Proof Wall
 vocabulary (**Proven drop-in / Tested (proof pending) / Partial / Gap / Out of scope**).

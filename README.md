@@ -19,7 +19,7 @@ Shared across the Brownfield component READMEs (README Proof Wall standard, BRO-
 One row in this repository is currently **Proven drop-in**: `DROP-CFG-02` / `cache.config.write-strategy-rejection` (BRO-47), backed by a machine-checked Lean implementation-refinement proof tied to the Rust source hashes (verified 2026-12-18, matching the published VDC scorecard). All other in-scope rows remain **Tested (proof pending)** or **Partial**.
 
 - Oracle pin: `go-graphite/go-carbon` **v0.19.1** (`9a857e8fb988b2ca75d15669d789f617ab014328`)
-- Contract: [Drop-in compatibility contract v0.2.0](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md) (v0.1.0 approved on BRO-1; v0.2.0 adds `DROP-STO-03` for BRO-30)
+- Contract: [Drop-in compatibility contract v0.1.0](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md) (approved on BRO-1; `DROP-STO-03` added under BRO-30)
 - Golden-signal suite and stack: [zerosoul13/graphite-rs-stack](https://github.com/zerosoul13/graphite-rs-stack)
 
 ## Verified Drop-in Coverage
@@ -290,7 +290,7 @@ CREATE TABLE IF NOT EXISTS graphite.metrics_rollups (
 
 **Rollup decision: materialized, not query-time only.** go-carbon-rs applies `storage-aggregation.conf` at flush time and writes lower-archive rows into `<table>_rollups` keyed by `(metric, step, timestamp)`, where `step` is the archive's `seconds_per_point`. Raw rows remain in `<table>` and the contract's `DROP-STO-01` assertion is unchanged. The implementation mirrors go-whisper propagation: for each lower interval touched by a write, it reads the higher archive's persisted points plus the current batch, checks `float32(known) / float32(lower_step / higher_step) >= xFilesFactor`, applies the configured method in ascending timestamp order, cascades when at least one interval propagates, and leaves existing lower-archive values untouched when the threshold fails. Reading the higher archive state from ClickHouse makes a bucket that spans flushes match the oracle; query-time aggregation over the raw rows of the next finer archive and these materialized rows must produce the same value for complete intervals. `[clickhouse] ttl` applies an optional physical TTL to both tables; effective retention is enforced at ingest from `storage-schemas.conf` (for the starter `60s:24h` schema, points older than 24 hours are dropped, matching the contract's `DROP-TIME-02`), so it does not depend on asynchronous ClickHouse TTL cleanup.
 
-## Compatibility matrix (contract v0.4.0)
+## Compatibility matrix (contract v0.1.0)
 
 Statuses use the shared vocabulary above. A row is **Proven drop-in** only when it has a
 machine-checked Lean implementation-refinement proof plus passing behavioural evidence;
