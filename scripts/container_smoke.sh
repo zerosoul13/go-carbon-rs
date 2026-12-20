@@ -32,6 +32,8 @@ clickhouse_database="${CLICKHOUSE_DATABASE:-graphite}"
 clickhouse_table="${CLICKHOUSE_TABLE:-metrics}"
 container_name="${GO_CARBON_SMOKE_CONTAINER:-go-carbon-rs-smoke-$$}"
 config_dir="$(mktemp -d)"
+# The image runs as uid 10001; the mounted config directory must be traversable.
+chmod 755 "$config_dir"
 
 cleanup() {
   status=$?
