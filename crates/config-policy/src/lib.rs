@@ -59,3 +59,4 @@ mod tests {
         }
     }
 }
+// BRO-233 red-path demo: Rust change without refreshed Lean refinement hash
