@@ -115,9 +115,6 @@ pub fn parse_plain_line(input: &[u8]) -> Result<PlainPoint, String> {
     }
     let second = first + 1 + second_rel;
     let value = parse_float(&line[first + 1..second]).ok_or_else(bad)?;
-    if value.is_nan() {
-        return Err(bad());
-    }
     let timestamp_f = parse_float(&line[second + 1..]).ok_or_else(bad)?;
     if timestamp_f.is_nan() {
         return Err(bad());
