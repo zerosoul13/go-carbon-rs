@@ -68,7 +68,7 @@ jobs:
           python3 bench/loadtest.py \
             --clickhouse-url http://127.0.0.1:8123 \
             --runs "${{ inputs.runs || 3 }}" \
-            --baseline bench/results/baseline.json \
+            --baseline auto \
             --gate
       - name: Run soak (retention, restart, sustained load)
         if: always()

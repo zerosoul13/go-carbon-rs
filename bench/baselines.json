@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "note": "Environment-specific regression baselines for loadtest.py --baseline auto. Absolute CPU/line numbers are hardware/runner specific; the gate selects the baseline by environment_class and refuses to compare across classes. Budgets in budgets.json are unchanged.",
+  "environments": {
+    "local": {
+      "path": "bench/results/baseline.json",
+      "note": "Pinned workstation baseline recorded 2026-12-17 on AMD Ryzen 7 5700G / 16 CPUs / WSL2 kernel 6.18.58.1 (commit 8b3ca3d1)."
+    },
+    "github-hosted/ubuntu24/x64": {
+      "path": "bench/results/baseline-ci.json",
+      "note": "GitHub-hosted ubuntu-24.04 x64 runner baseline; environment (runner image, CPU model, kernel, loadavg, ClickHouse, binaries) captured in bench/results/baseline-ci.json."
+    }
+  }
+}

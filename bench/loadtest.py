@@ -49,6 +49,7 @@ DEFAULT_SUBJECT = ROOT / "target/release/go-carbon-rs"
 DEFAULT_REPORT = ROOT / "bench/results/latest.json"
 DEFAULT_MARKDOWN = ROOT / "bench/results/latest.md"
 DEFAULT_BASELINE = ROOT / "bench/results/baseline.json"
+DEFAULT_BASELINE_MANIFEST = ROOT / "bench/baselines.json"
 DEFAULT_BUDGETS = ROOT / "bench/budgets.json"
 TICK = os.sysconf("SC_CLK_TCK")
 
@@ -1328,6 +1329,116 @@ def clickhouse_settings(clickhouse_url: str) -> dict[str, str]:
         return {}
 
 
+def environment_class(environ: dict[str, str] | None = None) -> str:
+    """Stable environment class used to select the matching baseline.
+
+    Baselines are hardware/runner specific: comparing absolute CPU/line across
+    a workstation and a GitHub-hosted runner measures the machine, not the
+    code. GitHub-hosted runs are classified by runner image and architecture;
+    every other host falls back to the local class (the pinned workstation
+    baseline, overridable with --baseline).
+    """
+    env = os.environ if environ is None else environ
+    if env.get("GITHUB_ACTIONS") == "true":
+        provider = (env.get("RUNNER_ENVIRONMENT") or "github-hosted").strip().lower()
+        image = (env.get("ImageOS") or env.get("RUNNER_OS") or "unknown").strip().lower()
+        arch = (env.get("RUNNER_ARCH") or "unknown").strip().lower()
+        return f"{provider}/{image}/{arch}"
+    return "local"
+
+
+def runner_metadata(environ: dict[str, str] | None = None) -> dict[str, str]:
+    """Non-secret GitHub Actions runner metadata captured with each report."""
+    env = os.environ if environ is None else environ
+    keys = [
+        "GITHUB_ACTIONS",
+        "RUNNER_ENVIRONMENT",
+        "RUNNER_OS",
+        "RUNNER_ARCH",
+        "RUNNER_NAME",
+        "ImageOS",
+        "ImageVersion",
+        "GITHUB_WORKFLOW",
+        "GITHUB_JOB",
+        "GITHUB_RUN_ID",
+        "GITHUB_RUN_ATTEMPT",
+        "GITHUB_SHA",
+        "GITHUB_REF",
+    ]
+    return {key: env[key] for key in keys if env.get(key)}
+
+
+class BaselineSelectionError(RuntimeError):
+    """Raised when the gate cannot resolve a baseline for this environment."""
+
+
+def load_baseline_manifest(
+    path: pathlib.Path | None = None,
+) -> dict[str, object]:
+    manifest = load_json_if_exists(path or DEFAULT_BASELINE_MANIFEST)
+    if not isinstance(manifest, dict):
+        return {}
+    environments = manifest.get("environments")
+    return environments if isinstance(environments, dict) else {}
+
+
+def select_baseline(
+    selection: str,
+    env_class: str,
+    *,
+    manifest_path: pathlib.Path | None = None,
+    root: pathlib.Path = ROOT,
+) -> tuple[pathlib.Path | None, str]:
+    """Resolve the baseline path and its source for the current environment.
+
+    ``selection`` is ``auto`` (choose from bench/baselines.json by environment
+    class), ``none`` (record measurements without a baseline), or an explicit
+    path.
+    """
+    if selection == "none":
+        return None, "disabled"
+    if selection != "auto":
+        return pathlib.Path(selection), "explicit"
+    environments = load_baseline_manifest(manifest_path)
+    entry = environments.get(env_class)
+    if entry is None:
+        raise BaselineSelectionError(
+            f"no committed baseline for environment class '{env_class}'; "
+            "record one and add it to bench/baselines.json, or pass --baseline <path>"
+        )
+    relative = entry if isinstance(entry, str) else entry.get("path")
+    if not isinstance(relative, str) or not relative:
+        raise BaselineSelectionError(
+            f"baseline manifest entry for '{env_class}' has no path"
+        )
+    path = pathlib.Path(relative)
+    if not path.is_absolute():
+        path = root / path
+    return path, f"environment:{env_class}"
+
+
+def validate_baseline_environment(
+    baseline: dict[str, object],
+    env_class: str,
+    *,
+    allow_legacy_local: bool = False,
+) -> None:
+    environment = baseline.get("environment")
+    recorded = environment.get("environment_class") if isinstance(environment, dict) else None
+    if recorded is None:
+        if allow_legacy_local and env_class == "local":
+            return
+        raise BaselineSelectionError(
+            f"baseline does not record environment_class (expected '{env_class}'); "
+            "re-record it with this harness"
+        )
+    if recorded != env_class:
+        raise BaselineSelectionError(
+            f"baseline was recorded for environment class '{recorded}', "
+            f"but this run is '{env_class}'"
+        )
+
+
 def environment_metadata(
     *,
     oracle: pathlib.Path,
@@ -1338,6 +1449,8 @@ def environment_metadata(
 ) -> dict[str, object]:
     return {
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        "environment_class": environment_class(),
+        "runner": runner_metadata(),
         "kernel": platform.release(),
         "machine": platform.machine(),
         "cpu_model": cpu_model(),
@@ -1521,6 +1634,18 @@ def regression_check(
     return regressions
 
 
+def evaluate_gate(
+    current_scenarios: list[dict[str, object]],
+    baseline: dict[str, object] | None,
+    tolerances: dict[str, float],
+    *,
+    gate_enabled: bool,
+) -> tuple[list[dict[str, object]], bool]:
+    """Return detected regressions and whether the gate (with --gate) fails."""
+    regressions = regression_check(current_scenarios, baseline, tolerances)
+    return regressions, bool(gate_enabled and regressions)
+
+
 def fmt(value: object) -> str:
     if value is None:
         return "n/a"
@@ -1578,6 +1703,12 @@ def render_markdown(report: dict[str, object]) -> str:
     lines.append("## Environment")
     lines.append("")
     lines.append("```text")
+    lines.append(f"environment:    {env.get('environment_class', 'unclassified')}")
+    if env.get("runner"):
+        lines.append(
+            "runner:         "
+            + ", ".join(f"{key}={value}" for key, value in sorted(env["runner"].items()))
+        )
     lines.append(f"server CPUs:    {config['server_cpus']}")
     lines.append(f"repeats:        {config['runs']}")
     lines.append(f"scenarios:      {', '.join(config['scenarios'])}")
@@ -1663,8 +1794,14 @@ def render_markdown(report: dict[str, object]) -> str:
         lines.append("## Regression gate")
         lines.append("")
         if gate.get("baseline"):
+            selection = gate.get("baseline_source")
+            environment = gate.get("environment_class")
+            detail = f", source {selection}" if selection else ""
+            if environment:
+                detail += f", environment {environment}"
             lines.append(
-                f"Baseline: `{gate['baseline']}` (tolerances: {json.dumps(gate['tolerances'])})"
+                f"Baseline: `{gate['baseline']}`{detail} "
+                f"(tolerances: {json.dumps(gate['tolerances'])})"
             )
             lines.append("")
         if gate.get("regressions"):
@@ -1735,12 +1872,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--drain-timeout", type=float, default=180.0)
     parser.add_argument("--report", type=pathlib.Path, default=DEFAULT_REPORT)
     parser.add_argument("--markdown", type=pathlib.Path, default=DEFAULT_MARKDOWN)
-    parser.add_argument("--baseline", type=pathlib.Path, default=DEFAULT_BASELINE)
+    parser.add_argument(
+        "--baseline",
+        default="auto",
+        help=(
+            "'auto' selects the baseline for this environment from bench/baselines.json, "
+            "'none' records without a baseline, or pass an explicit path "
+            f"(default: auto; local fallback: {DEFAULT_BASELINE})"
+        ),
+    )
     parser.add_argument("--budgets", type=pathlib.Path, default=DEFAULT_BUDGETS)
     parser.add_argument(
         "--gate",
         action="store_true",
-        help="exit non-zero when a regression vs --baseline exceeds tolerances",
+        help="exit non-zero when a regression vs the selected baseline exceeds tolerances",
     )
     return parser.parse_args(argv)
 
@@ -1768,7 +1913,35 @@ def main(argv: list[str] | None = None) -> int:
     args.work_dir.mkdir(parents=True, exist_ok=True)
     budgets_doc = load_json_if_exists(args.budgets) or {}
     tolerances = {**DEFAULT_REGRESSION, **budgets_doc.get("regression", {})}
-    baseline = load_json_if_exists(args.baseline)
+    env_class = environment_class()
+    try:
+        baseline_path, baseline_source = select_baseline(args.baseline, env_class)
+    except BaselineSelectionError as exc:
+        print(f"baseline selection failed: {exc}", file=sys.stderr)
+        return 2
+    if args.gate and baseline_path is None:
+        print("--gate requires a baseline; --baseline none disables comparison only", file=sys.stderr)
+        return 2
+    if baseline_path is None:
+        baseline = None
+    else:
+        baseline = load_json_if_exists(baseline_path)
+        if baseline is None:
+            print(f"missing baseline: {baseline_path}", file=sys.stderr)
+            return 2
+    if baseline is not None and baseline_source.startswith("environment:"):
+        try:
+            validate_baseline_environment(
+                baseline, env_class, allow_legacy_local=env_class == "local"
+            )
+        except BaselineSelectionError as exc:
+            print(f"baseline environment mismatch: {exc}", file=sys.stderr)
+            return 2
+    if baseline_path is not None:
+        print(
+            f"baseline: {baseline_path} ({baseline_source}) for environment {env_class}",
+            file=sys.stderr,
+        )
 
     env = environment_metadata(
         oracle=args.oracle_bin,
@@ -1856,7 +2029,9 @@ def main(argv: list[str] | None = None) -> int:
             }
         )
 
-    regressions = regression_check(report_scenarios, baseline, tolerances)
+    regressions, gate_failed = evaluate_gate(
+        report_scenarios, baseline, tolerances, gate_enabled=bool(args.gate)
+    )
     env["loadavg_end"] = list(os.getloadavg())
     report = {
         "schema": 1,
@@ -1872,7 +2047,9 @@ def main(argv: list[str] | None = None) -> int:
         "scenarios": report_scenarios,
         "gate": {
             "enabled": bool(args.gate),
-            "baseline": str(args.baseline) if baseline else None,
+            "baseline": str(baseline_path) if baseline_path is not None else None,
+            "baseline_source": baseline_source,
+            "environment_class": env_class,
             "tolerances": tolerances,
             "regressions": regressions,
         },
@@ -1884,8 +2061,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"wrote {args.report} and {args.markdown}", file=sys.stderr)
     if regressions:
         print(f"regressions vs baseline: {json.dumps(regressions, indent=2)}", file=sys.stderr)
-        if args.gate:
-            return 1
+    if gate_failed:
+        return 1
     if any(
         not scenario["results"][binary]["summary"]["delivered_all"]
         for scenario in report_scenarios
