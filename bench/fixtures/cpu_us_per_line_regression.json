@@ -1,0 +1,216 @@
+{
+  "schema": 1,
+  "description": "Negative fixture for the regression gate: the committed CI-runner baseline with Rust CPU/line inflated 1.6x (+60%) in both scenarios. loadtest.py --gate must reject cpu_us_per_line at the unchanged 50% tolerance.",
+  "scenarios": [
+    {
+      "name": "steady",
+      "results": {
+        "rust": {
+          "summary": {
+            "sent": {
+              "median": 750000,
+              "min": 750000,
+              "max": 750000
+            },
+            "stored": {
+              "median": 750000,
+              "min": 750000,
+              "max": 750000
+            },
+            "unique_stored": {
+              "median": 750000,
+              "min": 750000,
+              "max": 750000
+            },
+            "missing": {
+              "median": 0,
+              "min": 0,
+              "max": 0
+            },
+            "achieved_lines_per_s": {
+              "median": 50065.064,
+              "min": 50064.736,
+              "max": 50065.184
+            },
+            "end_to_end_lines_per_s": {
+              "median": 49592.03,
+              "min": 49570.878,
+              "max": 49594.11
+            },
+            "send_window_s": {
+              "median": 14.981,
+              "min": 14.98,
+              "max": 14.981
+            },
+            "drain_seconds": {
+              "median": 0.143,
+              "min": 0.142,
+              "max": 0.149
+            },
+            "wall_seconds": {
+              "median": 15.123,
+              "min": 15.123,
+              "max": 15.13
+            },
+            "cpu_seconds": {
+              "median": 1.02,
+              "min": 1.0,
+              "max": 1.03
+            },
+            "cpu_us_per_line": {
+              "median": 2.176,
+              "min": 2.128,
+              "max": 2.192
+            },
+            "cpu_percent_of_budget": {
+              "median": 3.4,
+              "min": 3.3,
+              "max": 3.4
+            },
+            "peak_rss_mb": {
+              "median": 7.8,
+              "min": 7.7,
+              "max": 8.0
+            },
+            "rss_end_mb": {
+              "median": 7.8,
+              "min": 7.7,
+              "max": 8.0
+            },
+            "clickhouse_write_p50_ms": {
+              "median": 58.0,
+              "min": 58.0,
+              "max": 58.0
+            },
+            "clickhouse_write_p95_ms": {
+              "median": 59.0,
+              "min": 59.0,
+              "max": 59.0
+            },
+            "clickhouse_write_p99_ms": {
+              "median": 60.0,
+              "min": 60.0,
+              "max": 60.0
+            },
+            "clickhouse_write_mean_ms": {
+              "median": 57.984,
+              "min": 57.964,
+              "max": 58.129
+            },
+            "clickhouse_write_batches": {
+              "median": 248,
+              "min": 248,
+              "max": 248
+            },
+            "delivered_all": true
+          }
+        }
+      }
+    },
+    {
+      "name": "throughput",
+      "results": {
+        "rust": {
+          "summary": {
+            "sent": {
+              "median": 1000000,
+              "min": 1000000,
+              "max": 1000000
+            },
+            "stored": {
+              "median": 1000000,
+              "min": 1000000,
+              "max": 1000000
+            },
+            "unique_stored": {
+              "median": 1000000,
+              "min": 1000000,
+              "max": 1000000
+            },
+            "missing": {
+              "median": 0,
+              "min": 0,
+              "max": 0
+            },
+            "achieved_lines_per_s": {
+              "median": 2983644.829,
+              "min": 2906668.443,
+              "max": 3079744.739
+            },
+            "end_to_end_lines_per_s": {
+              "median": 125534.188,
+              "min": 124958.447,
+              "max": 125596.264
+            },
+            "send_window_s": {
+              "median": 0.335,
+              "min": 0.325,
+              "max": 0.344
+            },
+            "drain_seconds": {
+              "median": 7.631,
+              "min": 7.618,
+              "max": 7.678
+            },
+            "wall_seconds": {
+              "median": 7.966,
+              "min": 7.962,
+              "max": 8.003
+            },
+            "cpu_seconds": {
+              "median": 1.15,
+              "min": 1.13,
+              "max": 1.16
+            },
+            "cpu_us_per_line": {
+              "median": 1.84,
+              "min": 1.808,
+              "max": 1.856
+            },
+            "cpu_percent_of_budget": {
+              "median": 7.2,
+              "min": 7.1,
+              "max": 7.2
+            },
+            "peak_rss_mb": {
+              "median": 23.9,
+              "min": 23.8,
+              "max": 24.1
+            },
+            "rss_end_mb": {
+              "median": 8.6,
+              "min": 8.1,
+              "max": 9.4
+            },
+            "clickhouse_write_p50_ms": {
+              "median": 57.0,
+              "min": 57.0,
+              "max": 57.0
+            },
+            "clickhouse_write_p95_ms": {
+              "median": 58.0,
+              "min": 58.0,
+              "max": 58.0
+            },
+            "clickhouse_write_p99_ms": {
+              "median": 63.0,
+              "min": 60.0,
+              "max": 63.0
+            },
+            "clickhouse_write_mean_ms": {
+              "median": 57.14,
+              "min": 56.93,
+              "max": 57.147
+            },
+            "clickhouse_write_batches": {
+              "median": 129,
+              "min": 129,
+              "max": 129
+            },
+            "delivered_all": true
+          }
+        }
+      }
+    }
+  ]
+}

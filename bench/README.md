@@ -146,10 +146,12 @@ machine's numbers. `bench/loadtest.py --baseline auto` (the default, and what
   recorded 2026-12-17 on an AMD Ryzen 7 5700G (16 CPUs, kernel
   6.18.58.1-microsoft-standard-WSL2, commit `8b3ca3d1`).
 - `github-hosted/ubuntu24/x64` → `bench/results/baseline-ci.json`:
-  GitHub-hosted ubuntu-24.04 x64 runner baseline recorded 2026-12-27
-  (BASELINE_CI_RUN_DETAIL). Its `environment` block captures the runner
-  metadata, CPU model, kernel, CPU count, load average, ClickHouse version and
-  settings, binary hashes, and payload geometry.
+  GitHub-hosted ubuntu-24.04 x64 runner baseline recorded 2026-12-27 from
+  [run 52138085786](https://github.com/zerosoul13/go-carbon-rs/actions/runs/52138085786)
+  (Intel Xeon Platinum 8370C, 4 CPUs, kernel 7.0.0-1020-azure; code commit
+  `5d0e008`, recording branch commit `1fcfd8a`). Its `environment` block
+  captures the runner metadata, CPU model, kernel, CPU count, load average,
+  ClickHouse version and settings, binary hashes, and payload geometry.
 
 Every report records `environment.environment_class`, non-secret GitHub runner
 metadata under `environment.runner`, and the hardware/software environment

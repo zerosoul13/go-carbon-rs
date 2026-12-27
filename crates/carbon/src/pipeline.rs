@@ -1960,15 +1960,29 @@ mod tests {
     }
 
     #[test]
+    fn canonical_path_check_classifies_slow_names_and_nul() {
+        assert_eq!(canonical_untagged_path_fits("a.b", 10, true), Some(true));
+        assert_eq!(canonical_untagged_path_fits("", 10, true), Some(true));
+        assert_eq!(
+            canonical_untagged_path_fits("a.b\0c", 10, true),
+            Some(false)
+        );
+        assert_eq!(canonical_untagged_path_fits("a.b", 10, false), Some(false));
+        assert_eq!(canonical_untagged_path_fits(".a", 10, true), None);
+        assert_eq!(canonical_untagged_path_fits("a..b", 10, true), None);
+        assert_eq!(canonical_untagged_path_fits("a/b", 10, true), None);
+    }
+
+    #[test]
     fn canonical_path_fit_fast_path_matches_cleaned_path() {
         let metrics = [
             "a".to_string(),
             "a.b".to_string(),
             "a.b.c".to_string(),
             "a.".to_string(),
-            let_long("long.", 250),
-            let_long("long.", 251),
-            let_long("a.", 255 - 4),
+            long_metric("long.", 250),
+            long_metric("long.", 251),
+            long_metric("a.", 255 - 4),
             format!("{}.{}", "x".repeat(250), "y".repeat(250)),
         ];
         let dirs = [
@@ -1992,7 +2006,7 @@ mod tests {
         }
     }
 
-    fn let_long(prefix: &str, len: usize) -> String {
+    fn long_metric(prefix: &str, len: usize) -> String {
         format!("{prefix}{}", "x".repeat(len))
     }
 
