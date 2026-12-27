@@ -8,6 +8,19 @@ section before tagging.
 
 ## [Unreleased]
 
+### Fixed
+
+- Restore ingest CPU/line after the BRO-48/BRO-51 metric-name validation and
+  BRO-204 cache-ordering work: canonical dotted metric names take a
+  single-pass, allocation-free Whisper-path check, and the ordered cache index
+  updates lazily before pops instead of on every ingested line (BRO-342).
+- Select the performance regression baseline by environment class through
+  `bench/baselines.json`, adding a GitHub-hosted ubuntu-24.04 x64 runner
+  baseline alongside the pinned workstation baseline. Budgets are unchanged;
+  the gate fails explicitly when no baseline matches the environment, and a
+  negative CPU/line regression fixture keeps the 50% tolerance enforced
+  (BRO-342).
+
 ## [0.1.0] - 2026-12-20
 
 ### Added

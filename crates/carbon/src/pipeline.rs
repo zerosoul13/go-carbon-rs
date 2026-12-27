@@ -38,6 +38,8 @@ enum WriteStrategy {
 struct PipelineConfig {
     tags_enabled: bool,
     whisper_data_dir: String,
+    whisper_root_len: usize,
+    whisper_root_fits: bool,
     max_cache_size: u64,
     batch_size: usize,
     flush_interval: Duration,
@@ -47,27 +49,38 @@ struct PipelineConfig {
     auto_migrate: bool,
 }
 
+/// A cached series plus the order-index values last published to `SeriesOrder`.
+/// Appends update the point vector and mark the entry dirty; the ordered index
+/// is repaired lazily before the next pop/flush, so repeated ingest batches for
+/// the same series do not pay for tree updates on every line.
+struct CacheEntry {
+    points: Vec<Point>,
+    indexed_len: usize,
+    indexed_first: Option<i64>,
+    dirty: bool,
+}
+
 /// Series storage with a test-only probe for full-map scans. The `max` and
 /// `sorted` write strategies keep an ordered index in `CacheState` so popping
 /// a series never walks every entry under the cache lock.
 struct SeriesMap {
-    inner: BTreeMap<Arc<str>, Vec<Point>>,
+    inner: BTreeMap<String, CacheEntry>,
 }
 
 impl SeriesMap {
-    fn get_mut(&mut self, name: &str) -> Option<&mut Vec<Point>> {
+    fn get_mut(&mut self, name: &str) -> Option<&mut CacheEntry> {
         self.inner.get_mut(name)
     }
 
-    fn insert(&mut self, name: Arc<str>, points: Vec<Point>) {
-        self.inner.insert(name, points);
+    fn insert(&mut self, name: String, entry: CacheEntry) {
+        self.inner.insert(name, entry);
     }
 
-    fn remove(&mut self, name: &str) -> Option<Vec<Point>> {
+    fn remove(&mut self, name: &str) -> Option<CacheEntry> {
         self.inner.remove(name)
     }
 
-    fn first_key(&self) -> Option<Arc<str>> {
+    fn first_key(&self) -> Option<String> {
         self.inner.keys().next().cloned()
     }
 
@@ -79,7 +92,7 @@ impl SeriesMap {
     /// `sorted` use `SeriesOrder`, and the regression tests assert this is
     /// never called while popping series.
     #[allow(dead_code)]
-    fn iter(&self) -> impl Iterator<Item = (&Arc<str>, &Vec<Point>)> {
+    fn iter(&self) -> impl Iterator<Item = (&String, &CacheEntry)> {
         #[cfg(test)]
         test_scan_probe::record_full_map_iter();
         self.inner.iter()
@@ -92,7 +105,7 @@ impl SeriesMap {
 
     #[cfg(test)]
     fn index(&self, name: &str) -> &Vec<Point> {
-        &self.inner[name]
+        &self.inner[name].points
     }
 }
 
@@ -124,8 +137,8 @@ mod test_scan_probe {
 /// full-map `max_by` selector. `Sorted` orders ascending by
 /// `(first_timestamp, name)` so `pop_first()` matches the previous `min_by`.
 enum SeriesOrder {
-    Max(BTreeSet<(usize, Reverse<Arc<str>>)>),
-    Sorted(BTreeSet<(Option<i64>, Arc<str>)>),
+    Max(BTreeSet<(usize, Reverse<String>)>),
+    Sorted(BTreeSet<(Option<i64>, String)>),
     Noop,
 }
 
@@ -138,25 +151,25 @@ impl SeriesOrder {
         }
     }
 
-    fn remove(&mut self, name: &Arc<str>, len: usize, first: Option<i64>) {
+    fn remove(&mut self, name: &str, len: usize, first: Option<i64>) {
         match self {
             Self::Max(index) => {
-                index.remove(&(len, Reverse(name.clone())));
+                index.remove(&(len, Reverse(name.to_string())));
             }
             Self::Sorted(index) => {
-                index.remove(&(first, name.clone()));
+                index.remove(&(first, name.to_string()));
             }
             Self::Noop => {}
         }
     }
 
-    fn insert(&mut self, name: &Arc<str>, len: usize, first: Option<i64>) {
+    fn insert(&mut self, name: &str, len: usize, first: Option<i64>) {
         match self {
             Self::Max(index) => {
-                index.insert((len, Reverse(name.clone())));
+                index.insert((len, Reverse(name.to_string())));
             }
             Self::Sorted(index) => {
-                index.insert((first, name.clone()));
+                index.insert((first, name.to_string()));
             }
             Self::Noop => {}
         }
@@ -174,6 +187,7 @@ impl SeriesOrder {
 struct CacheState {
     series: SeriesMap,
     order: SeriesOrder,
+    dirty: Vec<String>,
     size: u64,
 }
 
@@ -184,62 +198,98 @@ impl CacheState {
                 inner: BTreeMap::new(),
             },
             order: SeriesOrder::new(strategy),
+            dirty: Vec::new(),
             size: 0,
         }
     }
 
-    fn add_series(&mut self, name: String, points: Vec<Point>) {
-        let key: Arc<str> = Arc::from(name);
-        if let Some(existing) = self.series.get_mut(&key) {
-            let old_len = existing.len();
-            let old_first = existing.first().map(|point| point.timestamp);
-            existing.extend(points);
-            let new_len = existing.len();
-            let new_first = existing.first().map(|point| point.timestamp);
-            self.order.remove(&key, old_len, old_first);
-            self.order.insert(&key, new_len, new_first);
-        } else {
-            let len = points.len();
-            let first = points.first().map(|point| point.timestamp);
-            self.series.insert(key.clone(), points);
-            self.order.insert(&key, len, first);
+    fn clean_dirty(&mut self) {
+        if self.dirty.is_empty() {
+            return;
         }
+        for name in std::mem::take(&mut self.dirty) {
+            let Some(entry) = self.series.get_mut(name.as_str()) else {
+                continue;
+            };
+            if !entry.dirty {
+                continue;
+            }
+            let new_len = entry.points.len();
+            let new_first = entry.points.first().map(|point| point.timestamp);
+            self.order
+                .remove(&name, entry.indexed_len, entry.indexed_first);
+            self.order.insert(&name, new_len, new_first);
+            entry.indexed_len = new_len;
+            entry.indexed_first = new_first;
+            entry.dirty = false;
+        }
+    }
+
+    fn add_series(&mut self, name: String, points: Vec<Point>) {
+        if let Some(existing) = self.series.get_mut(name.as_str()) {
+            existing.points.extend(points);
+            if !matches!(self.order, SeriesOrder::Noop) && !existing.dirty {
+                existing.dirty = true;
+                self.dirty.push(name);
+            }
+            return;
+        }
+        let len = points.len();
+        let first = points.first().map(|point| point.timestamp);
+        self.order.insert(&name, len, first);
+        self.series.insert(
+            name,
+            CacheEntry {
+                points,
+                indexed_len: len,
+                indexed_first: first,
+                dirty: false,
+            },
+        );
     }
 
     fn requeue_series(&mut self, name: String, points: Vec<Point>) {
-        let key: Arc<str> = Arc::from(name);
-        if let Some(existing) = self.series.get_mut(&key) {
-            let old_len = existing.len();
-            let old_first = existing.first().map(|point| point.timestamp);
-            let new_len = points.len() + old_len;
-            let new_first = points.first().map(|point| point.timestamp).or(old_first);
+        if let Some(existing) = self.series.get_mut(name.as_str()) {
             let mut combined = points;
-            combined.append(existing);
-            *existing = combined;
-            self.order.remove(&key, old_len, old_first);
-            self.order.insert(&key, new_len, new_first);
-        } else {
-            let len = points.len();
-            let first = points.first().map(|point| point.timestamp);
-            self.series.insert(key.clone(), points);
-            self.order.insert(&key, len, first);
+            combined.append(&mut existing.points);
+            existing.points = combined;
+            if !matches!(self.order, SeriesOrder::Noop) && !existing.dirty {
+                existing.dirty = true;
+                self.dirty.push(name);
+            }
+            return;
         }
+        let len = points.len();
+        let first = points.first().map(|point| point.timestamp);
+        self.order.insert(&name, len, first);
+        self.series.insert(
+            name,
+            CacheEntry {
+                points,
+                indexed_len: len,
+                indexed_first: first,
+                dirty: false,
+            },
+        );
     }
 
     fn pop_series(&mut self) -> Option<(String, Vec<Point>)> {
+        self.clean_dirty();
         let key = match &mut self.order {
             SeriesOrder::Max(index) => index.pop_last().map(|(_, Reverse(key))| key)?,
             SeriesOrder::Sorted(index) => index.pop_first().map(|(_, key)| key)?,
             SeriesOrder::Noop => self.series.first_key()?,
         };
-        let points = self.series.remove(&key)?;
+        let entry = self.series.remove(&key)?;
+        let points = entry.points;
         self.size = self.size.saturating_sub(points.len() as u64);
-        Some((key.to_string(), points))
+        Some((key, points))
     }
 
     fn clear(&mut self) {
         self.series.clear();
         self.order.clear();
+        self.dirty.clear();
         self.size = 0;
     }
 }
@@ -289,10 +339,17 @@ impl Pipeline {
             }
         };
         let clickhouse = ClickHouseClient::from_config(&config.clickhouse)?;
+        let whisper_root = config.whisper.data_dir.trim_end_matches('/');
+        let whisper_root_fits = whisper_root.is_empty()
+            || whisper_root
+                .split('/')
+                .all(|part| part.len() <= MAX_WHISPER_FILENAME_BYTES);
         Ok(Arc::new(Self {
             config: PipelineConfig {
                 tags_enabled: config.tags.enabled,
                 whisper_data_dir: config.whisper.data_dir.clone(),
+                whisper_root_len: whisper_root.len(),
+                whisper_root_fits,
                 max_cache_size: config.cache.max_size,
                 batch_size: config.clickhouse.batch_size,
                 flush_interval: config.clickhouse.flush_interval,
@@ -462,20 +519,42 @@ impl Pipeline {
         // `dotcase.d.`). Tagged metrics use the `_tagged/` layout and keep
         // their canonical name unchanged.
         let tagged = self.config.tags_enabled && name.contains(';');
-        let name = if tagged {
-            name
-        } else {
-            oracle_metric_name(&name)
-        };
         // go-carbon's Whisper persister drops names whose file path cannot be
         // created (NUL byte, path over 4095 bytes, or a component over 255).
         // The backend is ClickHouse here, but accepted names must match the
-        // oracle so storage and later discovery agree.
-        if !metric_path_fits(&self.config.whisper_data_dir, &name, tagged) {
-            self.metrics
-                .record_dropped(DropReason::InvalidName, count as u64);
-            return;
-        }
+        // oracle so storage and later discovery agree. The common canonical
+        // dotted name is normalized and length-checked in one allocation-free
+        // pass; unusual spellings take the full Whisper-path slow path.
+        let name = if tagged {
+            if !metric_path_fits(&self.config.whisper_data_dir, &name, true) {
+                self.metrics
+                    .record_dropped(DropReason::InvalidName, count as u64);
+                return;
+            }
+            name
+        } else {
+            match canonical_untagged_path_fits(
+                &name,
+                self.config.whisper_root_len,
+                self.config.whisper_root_fits,
+            ) {
+                Some(true) => name,
+                Some(false) => {
+                    self.metrics
+                        .record_dropped(DropReason::InvalidName, count as u64);
+                    return;
+                }
+                None => {
+                    let normalized = oracle_metric_name(&name);
+                    if !metric_path_fits(&self.config.whisper_data_dir, &normalized, false) {
+                        self.metrics
+                            .record_dropped(DropReason::InvalidName, count as u64);
+                        return;
+                    }
+                    normalized
+                }
+            }
+        };
 
         {
             let mut cache = lock_cache(&self.cache);
@@ -901,6 +980,14 @@ fn whisper_relative_path(metric: &str) -> String {
     cleaned
 }
 
+/// True when the fast-path metric name is already its own Whisper-visible
+/// identity: no separator rewrite (`/`), no leading dot (dropped), and no
+/// empty interior/trailing dot segment (`..` collapsed). The common
+/// `service.host.metric` shape takes this path with zero allocations.
+fn already_oracle_metric_name(metric: &str) -> bool {
+    !metric.starts_with('.') && !metric.contains('/') && !metric.contains("..")
+}
+
 /// The metric name Graphite exposes after go-carbon stores an untagged metric
 /// in Whisper and the store is read back (`filepath.Rel`, drop `.wsp`, map
 /// path separators to `.`).
@@ -910,6 +997,59 @@ fn oracle_metric_name(metric: &str) -> String {
         .strip_suffix(".wsp")
         .unwrap_or(&relative)
         .replace('/', ".")
+}
+
+/// Single-pass canonical-name check for an untagged metric. Returns `Some(fits)`
+/// for names that need no Whisper-path rewriting (ordinary dotted names), and
+/// `None` when the full normalization/cleaning path is required (literal `/`,
+/// leading dot, or empty dot segment). A NUL byte rejects regardless because
+/// normalization never removes it.
+fn canonical_untagged_path_fits(metric: &str, root_len: usize, root_fits: bool) -> Option<bool> {
+    let bytes = metric.as_bytes();
+    let mut segment = 0usize;
+    let mut max_nonfinal = 0usize;
+    let mut previous_dot = false;
+    for (index, byte) in bytes.iter().copied().enumerate() {
+        match byte {
+            0 => return Some(false),
+            b'/' => return None,
+            b'.' => {
+                if index == 0 || previous_dot {
+                    return None;
+                }
+                max_nonfinal = max_nonfinal.max(segment);
+                segment = 0;
+                previous_dot = true;
+            }
+            _ => {
+                segment += 1;
+                previous_dot = false;
+            }
+        }
+    }
+    if !root_fits {
+        return Some(false);
+    }
+    if max_nonfinal.max(segment + 4) > MAX_WHISPER_FILENAME_BYTES {
+        return Some(false);
+    }
+    let relative_len = bytes.len() + 4;
+    let full_len = if root_len == 0 {
+        relative_len
+    } else {
+        root_len + 1 + relative_len
+    };
+    Some(full_len <= MAX_WHISPER_PATH_BYTES)
+}
+
+/// Allocation-free path-limit check for an already canonical metric.
+fn canonical_metric_path_fits(data_dir: &str, metric: &str) -> bool {
+    let root = data_dir.trim_end_matches('/');
+    let root_fits = root.is_empty()
+        || root
+            .split('/')
+            .all(|part| part.len() <= MAX_WHISPER_FILENAME_BYTES);
+    canonical_untagged_path_fits(metric, root.len(), root_fits).unwrap_or(false)
 }
 
 /// Whether go-carbon's Whisper persister would create a file for `metric`
@@ -922,6 +1062,13 @@ fn metric_path_fits(data_dir: &str, metric: &str, tagged: bool) -> bool {
     if tagged {
         return true;
     }
+    if already_oracle_metric_name(metric) {
+        return canonical_metric_path_fits(data_dir, metric);
+    }
+    metric_path_fits_cleaned(data_dir, metric)
+}
+
+fn metric_path_fits_cleaned(data_dir: &str, metric: &str) -> bool {
     let relative = whisper_relative_path(metric);
     let root = data_dir.trim_end_matches('/');
     let full = if root.is_empty() {
@@ -1810,6 +1957,57 @@ mod tests {
             &format!("a.{}", "y".repeat(255 - 4)),
             false
         ));
+    }
+
+    #[test]
+    fn canonical_path_check_classifies_slow_names_and_nul() {
+        assert_eq!(canonical_untagged_path_fits("a.b", 10, true), Some(true));
+        assert_eq!(canonical_untagged_path_fits("", 10, true), Some(true));
+        assert_eq!(
+            canonical_untagged_path_fits("a.b\0c", 10, true),
+            Some(false)
+        );
+        assert_eq!(canonical_untagged_path_fits("a.b", 10, false), Some(false));
+        assert_eq!(canonical_untagged_path_fits(".a", 10, true), None);
+        assert_eq!(canonical_untagged_path_fits("a..b", 10, true), None);
+        assert_eq!(canonical_untagged_path_fits("a/b", 10, true), None);
+    }
+
+    #[test]
+    fn canonical_path_fit_fast_path_matches_cleaned_path() {
+        let metrics = [
+            "a".to_string(),
+            "a.b".to_string(),
+            "a.b.c".to_string(),
+            "a.".to_string(),
+            long_metric("long.", 250),
+            long_metric("long.", 251),
+            long_metric("a.", 255 - 4),
+            format!("{}.{}", "x".repeat(250), "y".repeat(250)),
+        ];
+        let dirs = [
+            String::new(),
+            "/tmp/whisper".to_string(),
+            "/tmp/whisper/".to_string(),
+            format!("/{}", "d".repeat(255)),
+            format!("/{}", "d".repeat(256)),
+            format!("/{}/whisper", "d".repeat(254)),
+        ];
+        for data_dir in &dirs {
+            for metric in &metrics {
+                if already_oracle_metric_name(metric) {
+                    assert_eq!(
+                        canonical_metric_path_fits(data_dir, metric),
+                        metric_path_fits_cleaned(data_dir, metric),
+                        "data_dir={data_dir:?} metric={metric:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    fn long_metric(prefix: &str, len: usize) -> String {
+        format!("{prefix}{}", "x".repeat(len))
     }
 
     #[test]

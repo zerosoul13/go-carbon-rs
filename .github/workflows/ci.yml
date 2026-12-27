@@ -63,6 +63,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Unit and CLI tests
         run: cargo test --workspace --locked
+      - name: Bench gate tests
+        run: python3 -m unittest discover -s bench -p 'test_*.py' -v
       - name: Build debug binary
         run: cargo build --workspace --locked
       - name: Dependency advisories, licences and sources
