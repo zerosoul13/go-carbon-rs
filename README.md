@@ -195,10 +195,14 @@ retention probes, graceful restart exit 0 with row count unchanged, peak RSS
 
 Gates: `.github/workflows/ci.yml` runs the short Go-vs-Rust `bench/bench.py`
 gate on PRs/pushes; `.github/workflows/bench.yml` runs weekly (and on
-`workflow_dispatch`) the full benchmark against `bench/results/baseline.json`
-with `--gate` plus the soak, publishing reports to the job summary and
-artifacts. Budgets and regression tolerances are in
-[`bench/budgets.json`](bench/budgets.json).
+`workflow_dispatch`) the full benchmark against the environment-selected
+baseline ([`bench/baselines.json`](bench/baselines.json): pinned workstation
+`bench/results/baseline.json` for local runs, GitHub-hosted ubuntu-24.04 x64
+runner `bench/results/baseline-ci.json` for CI) with `--gate` plus the soak,
+publishing reports to the job summary and artifacts. Budgets and regression
+tolerances are unchanged in [`bench/budgets.json`](bench/budgets.json); see
+[`bench/README.md`](bench/README.md) for baseline selection and the negative
+CPU/line regression fixture (`bench/fixtures/cpu_us_per_line_regression.json`).
 
 ## Configuration compatibility
 

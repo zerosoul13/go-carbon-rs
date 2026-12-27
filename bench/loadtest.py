@@ -1943,6 +1943,12 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
 
+    def display_path(path: pathlib.Path) -> str:
+        try:
+            return str(path.relative_to(ROOT))
+        except ValueError:
+            return str(path)
+
     env = environment_metadata(
         oracle=args.oracle_bin,
         whisperdump=args.whisperdump_bin,
@@ -2047,7 +2053,7 @@ def main(argv: list[str] | None = None) -> int:
         "scenarios": report_scenarios,
         "gate": {
             "enabled": bool(args.gate),
-            "baseline": str(baseline_path) if baseline_path is not None else None,
+            "baseline": display_path(baseline_path) if baseline_path is not None else None,
             "baseline_source": baseline_source,
             "environment_class": env_class,
             "tolerances": tolerances,

@@ -25,7 +25,8 @@ export CLICKHOUSE_URL=http://127.0.0.1:8123
 python3 bench/bench.py
 
 # Full side-by-side benchmark (steady + throughput, 3 alternating repeats).
-python3 bench/loadtest.py --runs 3 --baseline bench/results/baseline.json --gate
+# --baseline auto (default) selects the baseline for this environment.
+python3 bench/loadtest.py --runs 3 --baseline auto --gate
 
 # Soak: sustained load, retention probes, graceful restart (~4 min default).
 python3 bench/soak.py --duration 180
@@ -133,24 +134,61 @@ optional physical cleanup and is left at `0s` here.
   - ClickHouse write p95 increase > 150%.
 - `soak`: peak RSS ≤ 256 MB and RSS growth ≤ 64 MB.
 
-`bench/results/baseline.json` is the committed reference run. `latest.json` /
-`latest.md` and `soak-latest.json` / `soak-latest.md` hold the most recent
-published results; the README summarizes them with the pinned hardware and
-commit.
+### Environment-selected baselines
+
+Absolute CPU/line numbers are host- and runner-specific, so the regression gate
+selects a baseline by environment instead of comparing every run with one
+machine's numbers. `bench/loadtest.py --baseline auto` (the default, and what
+`.github/workflows/bench.yml` passes) looks up the current
+`environment_class` in [`bench/baselines.json`](baselines.json):
+
+- `local` → `bench/results/baseline.json`: pinned workstation baseline
+  recorded 2026-12-17 on an AMD Ryzen 7 5700G (16 CPUs, kernel
+  6.18.58.1-microsoft-standard-WSL2, commit `8b3ca3d1`).
+- `github-hosted/ubuntu24/x64` → `bench/results/baseline-ci.json`:
+  GitHub-hosted ubuntu-24.04 x64 runner baseline recorded 2026-12-27
+  (BASELINE_CI_RUN_DETAIL). Its `environment` block captures the runner
+  metadata, CPU model, kernel, CPU count, load average, ClickHouse version and
+  settings, binary hashes, and payload geometry.
+
+Every report records `environment.environment_class`, non-secret GitHub runner
+metadata under `environment.runner`, and the hardware/software environment
+above. With `--baseline auto`, an environment class with no committed baseline
+fails with an explicit error instead of silently using another environment's
+numbers, and the selected baseline's recorded `environment_class` must match
+the current run. `--baseline <path>` overrides selection for local triage;
+`--baseline none` records measurements without comparison and is rejected
+together with `--gate`. Regression tolerances in `bench/budgets.json` are
+unchanged (CPU/line +50%, throughput drop 35%, peak RSS +80%, ClickHouse p95
++150%).
+
+Offline gate tests live in `bench/test_gate.py` and run in the `test` CI job.
+They verify environment selection and class matching, assert the committed CI
+baseline is clean against itself, and run the negative fixture
+`bench/fixtures/cpu_us_per_line_regression.json` (a synthetic report with Rust
+CPU/line +60% in both scenarios) to prove `--gate` still fails on a real
+CPU/line regression at the unchanged 50% tolerance.
+
+`bench/results/baseline.json` is the committed workstation reference run.
+`latest.json` / `latest.md` and `soak-latest.json` / `soak-latest.md` hold the
+most recent published results; the README summarizes them with the pinned
+hardware and commit.
 
 Regression visibility before release:
 
 - `.github/workflows/ci.yml` `bench-gate` job runs the short Go-vs-Rust gate
   on every pull request and push to `main` and uploads `gate.json`.
 - `.github/workflows/bench.yml` runs weekly (and on `workflow_dispatch`): short
-  gate, full benchmark against `baseline.json` with `--gate`, and the soak;
-  it publishes both Markdown reports to the job summary and uploads JSON/MD
-  artifacts. A regression or soak failure turns the run red.
+  gate, full benchmark against the environment-selected baseline with
+  `--gate`, and the soak; it publishes both Markdown reports to the job
+  summary and uploads JSON/MD artifacts. A regression or soak failure turns
+  the run red.
 
-To refresh the baseline after an intentional change, run the commands on the
-pinned hardware/config, inspect the deltas, then copy `latest.json` to
-`baseline.json` and commit the refreshed results with the hardware, commit and
-ClickHouse version recorded in the report. Do not tighten or loosen
+To refresh a baseline after an intentional change, run the commands in the
+matching environment (`loadtest.py --baseline none`, or without `--gate`),
+inspect the deltas, then copy `latest.json` to the path mapped for that
+`environment_class` in `bench/baselines.json` and commit the refreshed results
+with the environment metadata recorded in the report. Do not tighten or loosen
 `budgets.json` in the same change without noting why.
 
 ## Published run
@@ -166,6 +204,8 @@ soak. See the benchmark section of the repository [README](../README.md) and
 
 The CI and weekly workflows are configured to run the same scripts on
 GitHub-hosted runners with the stack-pinned ClickHouse service image; hosted
-runs are expected to differ in absolute numbers from the pinned sandbox host
-(load average and hardware are recorded in every report). Published numbers
-are evidence for the recorded environment, not a production SLA.
+runs differ in absolute numbers from the pinned sandbox host, so they compare
+against the separate CI-runner baseline above and record their environment in
+every report. The in-run Go-vs-Rust ratio in `bench/bench.py` remains an
+environment-independent sanity check. Published numbers are evidence for the
+recorded environment, not a production SLA.
