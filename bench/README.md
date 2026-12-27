@@ -126,8 +126,8 @@ optional physical cleanup and is left at `0s` here.
 - `ci_gate`: thresholds for `bench/bench.py` (all-stored correctness,
   Rust/Go CPU-per-line ratio ≤ 1.5, Rust/Go peak-RSS ratio ≤ 2.0 and absolute
   ≤ 256 MB, ClickHouse write mean ≤ 250 ms and p95 ≤ 400 ms).
-- `regression`: tolerances used by `loadtest.py --gate` against
-  `bench/results/baseline.json` for `go-carbon-rs`:
+- `regression`: tolerances used by `loadtest.py --gate` against the
+  environment-selected baseline for `go-carbon-rs` (see below):
   - end-to-end stored lines/s drop > 35%,
   - CPU µs/line increase > 50%,
   - peak RSS increase > 80%,
